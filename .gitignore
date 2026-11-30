@@ -1,3 +1,5 @@
 /__pycache__
 .sqlite
 .sql
+olist_geolocation_dataset.csv
+Queries.sqlite
