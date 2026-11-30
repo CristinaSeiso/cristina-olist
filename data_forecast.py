@@ -1,11 +1,13 @@
-"""Backtested daily sales forecasts for the Olist dashboard.
+"""Backtested daily GMV forecasts for the Olist dashboard.
 
-Trains on every complete day up to the end of the selected window, holds out
-the last 28 days as provisional actuals because delivery takes up to ~23 days,
-and forecasts forward from the day after the window. Compares simple daily
-models on a recent backtest and on a Sep-Nov 2017 annual holdout, then ranks
-them by recent WAPE. Also reads daily order counts by status from the raw
-orders, so canceled and in-flight orders can sit next to delivered revenue.
+Target is gross merchandise value by purchase date: item price summed per
+order, every order status included. Trains on every complete day of the
+extract up to 2018-08-20, then forecasts 41 days (2018-08-21 to 2018-09-30) so
+calendar September is fully covered. The truncated extract tail is deleted
+before training. Compares simple daily models on a recent backtest and on a
+Sep-Nov 2017 annual holdout, then ranks them by recent WAPE. Also reads daily
+order value by status from the raw orders, so canceled and in-flight orders
+can sit next to the forecast.
 
 No Streamlit import. Run with: python data_forecast.py
 """
@@ -22,18 +24,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import data
-
 LEADING_RUN = 14
-PROVISIONAL_DAYS = 28
 MAX_TAIL_DAYS = 56
 TAIL_THRESHOLD = 0.8
 MIN_TRAIN_DAYS = 56
 BACKTEST_FOLDS = 3
 MIN_FOLD_DAYS = 7
 
-# One fixed horizon: thirty days forward from the last normal day.
-HORIZON = 30
+# 41 days from the 2018-08-20 origin covers 2018-08-21 through 2018-09-30,
+# so the calendar September total is fully inside the forecast.
+HORIZON = 41
+
+# Last day with real purchase records. Everything after is phantom rows
+# (0-4 orders/day, no item rows) and is excluded at the query boundary.
+EXTRACT_END = date(2018, 8, 29)
 
 # Orders are grouped by what happened to them. Olist has no "returned" status:
 # canceled and unavailable are the lost orders. A pending order older than
@@ -61,13 +65,11 @@ SKIP_ANNUAL_HOLDOUT = {"seasonal_profile", "year_over_year"}
 
 
 def incomplete_tail(series: pd.Series) -> int:
-    """Count trailing days that are still missing late deliveries.
+    """Count trailing days whose purchase records are missing from the extract.
 
-    Delivery lags by up to about three weeks, so the final days of the extract
-    keep filling up and revenue sags below its normal level. Each of the last
-    days is compared with the median of the same weekday over the eight weeks
-    before the final week; the trailing run that sits far below that level is
-    the incomplete part.
+    Each of the last days is compared with the median of the same weekday over
+    the eight weeks before the final week; the trailing run that sits far below
+    that level is the incomplete part.
     """
     if len(series) < MIN_TRAIN_DAYS + 14:
         return 0
@@ -87,21 +89,75 @@ def incomplete_tail(series: pd.Series) -> int:
     return cut
 
 
-def build_series(
-    items: pd.DataFrame,
-    sales_start: date,
-    sales_end: date,
-    states: list[str],
-    categories: list[str],
-) -> dict:
-    """Daily revenue for the filtered window, trimmed for gaps and late delivery."""
-    window = data.select_window(items, sales_start, sales_end, states, categories)
+def build_sales_series(database_path: str | Path) -> dict:
+    """Daily GMV by purchase date, trimmed for gaps and missing records.
 
-    # Sum item price per calendar day, then fill missing days with zero.
-    daily = window.groupby(window["purchase_date"].dt.normalize())["price"].sum()
-    full_index = pd.date_range(sales_start, sales_end, freq="D")
-    series = daily.reindex(full_index, fill_value=0.0)
+    Value is the item price of every order, all statuses. Orders that have no
+    item rows at all (canceled and unavailable orders, mostly) would otherwise
+    count as zero, so their payment value is scaled down to item-price level by
+    the measured ratio for their payment size bucket.
+    """
+    query = """
+        WITH items AS (
+            SELECT order_id, SUM(CAST(price AS REAL)) AS item_value
+            FROM Raw_order_item
+            GROUP BY order_id
+        ),
+        pay AS (
+            SELECT order_id, SUM(CAST(payment_value AS REAL)) AS payment_value
+            FROM Raw_payments
+            GROUP BY order_id
+        )
+        SELECT
+            date(o.order_purchase_timestamp) AS day,
+            SUM(COALESCE(i.item_value, 0.0)) AS item_value,
+            SUM(
+                CASE
+                    WHEN i.order_id IS NULL AND p.payment_value IS NOT NULL THEN
+                        p.payment_value * CASE
+                            WHEN p.payment_value < 100  THEN 0.743
+                            WHEN p.payment_value < 150  THEN 0.830
+                            WHEN p.payment_value < 200  THEN 0.851
+                            WHEN p.payment_value < 300  THEN 0.869
+                            WHEN p.payment_value < 500  THEN 0.893
+                            WHEN p.payment_value < 1000 THEN 0.924
+                            ELSE 0.947
+                        END
+                    ELSE 0.0
+                END
+            ) AS imputed_value
+        FROM Raw_orders o
+        LEFT JOIN items i ON i.order_id = o.order_id
+        LEFT JOIN pay p ON p.order_id = o.order_id
+        WHERE o.order_purchase_timestamp < '2018-08-30 00:00:00'
+        GROUP BY 1
+        ORDER BY 1
+    """
+    with sqlite3.connect(database_path) as connection:
+        frame = pd.read_sql_query(query, connection, parse_dates=["day"])
+
     notes: list[str] = []
+    if frame.empty:
+        return {
+            "dates": [],
+            "values": [],
+            "kept_start": None,
+            "kept_end": None,
+            "data_end": None,
+            "notes": ["no purchase records"],
+        }
+
+    frame = frame.set_index("day")
+    # The query bound is the whole guard against the phantom tail; assert it
+    # held rather than silently training on rows past the last real day.
+    if frame.index[-1] > pd.Timestamp(EXTRACT_END):
+        raise ValueError(f"purchase records past EXTRACT_END: {frame.index[-1].date()}")
+    daily = frame["item_value"].fillna(0.0) + frame["imputed_value"].fillna(0.0)
+
+    # Fill the missing calendar days with zero, up to the last real day.
+    series = daily.reindex(
+        pd.date_range(frame.index.min(), EXTRACT_END, freq="D"), fill_value=0.0
+    )
 
     # Keep from the first day of the first run of 14 consecutive selling days.
     selling = series.to_numpy() > 0
@@ -118,34 +174,28 @@ def build_series(
         notes.append(f"dropped {first_kept} leading day(s) before the first 14-day selling run")
     series = series.iloc[first_kept:]
 
-    # Cut the days that are still short of orders, so they never reach the model
-    # or the chart. The series then ends on the last fully recorded day.
+    # Cut the days whose purchase records never made it into the extract, so
+    # they never reach the model or the chart.
     tail = incomplete_tail(series)
     if tail:
-        last_kept = series.index[-tail - 1]
         notes.append(
-            f"dropped the last {tail} incomplete day(s) "
+            f"deleted the last {tail} truncated day(s) "
             f"({series.index[-tail]:%Y-%m-%d} to {series.index[-1]:%Y-%m-%d}): "
-            f"revenue there is still filling in; the series ends on {last_kept:%Y-%m-%d}"
+            f"purchase records are missing there; "
+            f"the series ends on {series.index[-tail - 1]:%Y-%m-%d}"
         )
         series = series.iloc[:-tail]
 
-    # Reserve the last 28 days as provisional actuals, outside the model fit.
-    if len(series) > PROVISIONAL_DAYS:
-        kept = series.iloc[:-PROVISIONAL_DAYS]
-        provisional = series.iloc[-PROVISIONAL_DAYS:]
-    else:
-        kept = series.iloc[:0]
-        provisional = series
-        notes.append("window shorter than the 28-day provisional trim")
+    notes.append(
+        "GMV by purchase date: item price for all order statuses; orders with no "
+        "item rows are imputed at payment x size-bucket ratio."
+    )
 
     return {
-        "dates": [stamp.date() for stamp in kept.index],
-        "values": kept.to_numpy(dtype=float).tolist(),
-        "provisional_dates": [stamp.date() for stamp in provisional.index],
-        "provisional_values": provisional.to_numpy(dtype=float).tolist(),
-        "kept_start": kept.index[0].date() if len(kept) else None,
-        "kept_end": kept.index[-1].date() if len(kept) else None,
+        "dates": [stamp.date() for stamp in series.index],
+        "values": series.to_numpy(dtype=float).tolist(),
+        "kept_start": series.index[0].date() if len(series) else None,
+        "kept_end": series.index[-1].date() if len(series) else None,
         "data_end": series.index[-1].date() if len(series) else None,
         "notes": notes,
     }
@@ -275,6 +325,12 @@ def _cached_status_layers(
 ) -> dict:
     """Cache by file mtime and filters; the forecast reruns on every widget."""
     return status_layers(path, start, end, list(states), list(categories))
+
+
+@lru_cache(maxsize=4)
+def _cached_sales_series(path: str, modified: float) -> dict:
+    """Cache by file mtime; the GMV series does not depend on any widget."""
+    return build_sales_series(path)
 
 
 # --------------------------------------------------------------------------------------
@@ -648,25 +704,16 @@ def final_predict(
 # --------------------------------------------------------------------------------------
 
 
-def forecast_all(
-    items: pd.DataFrame,
-    states: list[str],
-    categories: list[str],
-    database_path: str | Path | None = None,
-) -> dict:
-    """Build the series, backtest the models and return ranked forecasts.
+def forecast_all(database_path: str | Path) -> dict:
+    """Build the GMV series, backtest the models and return ranked forecasts.
 
-    The series always spans the whole delivered history, so the sales period
-    in the filter bar changes the other panels but never this chart. State and
-    category filters do apply. The forecast starts the day after the last
-    normal day and runs HORIZON days.
+    The series is the whole extract by purchase date, independent of the filter
+    bar: the target is total GMV, so state and category filters do not apply.
+    The forecast starts the day after the last complete day and runs HORIZON
+    days, which covers calendar September.
     """
-    training_start = items["purchase_date"].min().date()
-    training_end = items["purchase_date"].max().date()
-    # The cut is a property of the whole extract, not of the filters, so every
-    # filtered view ends on the same day.
-    reference = build_series(items, training_start, training_end, [], [])
-    series = build_series(items, training_start, reference["data_end"], states, categories)
+    path = str(database_path)
+    series = _cached_sales_series(path, os.path.getmtime(path))
     notes = list(series["notes"])
     output = {
         "history": series,
@@ -680,17 +727,16 @@ def forecast_all(
     }
 
     # Layers come from the raw orders, not the delivered view, so canceled,
-    # unavailable and stale orders are visible next to delivered revenue.
-    if database_path is not None and series["kept_start"] and series["data_end"]:
+    # unavailable and stale orders are visible next to the forecast.
+    if series["kept_start"] and series["data_end"]:
         try:
-            path = str(database_path)
             output["statuses"] = _cached_status_layers(
                 path,
                 os.path.getmtime(path),
                 series["kept_start"],
                 series["data_end"],
-                tuple(sorted(states)),
-                tuple(sorted(categories)),
+                (),
+                (),
             )
         except Exception as error:  # a filter or schema the raw tables cannot answer
             notes.append(f"order status layers unavailable: {type(error).__name__}: {error}")
@@ -725,25 +771,26 @@ def forecast_all(
     # One fixed horizon, so the default is simply the recent backtest winner.
     default_model = winner
 
-    # The gap is the provisional window: forecast from data_end + 1, then drop it.
-    data_end = series["data_end"] or training_end
-    gap = max(0, (data_end - series["kept_end"]).days)
+    # The forecast starts the day after the last complete day.
     future = pd.date_range(
-        pd.Timestamp(data_end) + pd.Timedelta(days=1), periods=HORIZON, freq="D"
+        pd.Timestamp(series["data_end"]) + pd.Timedelta(days=1), periods=HORIZON, freq="D"
     )
 
     forecasts: dict[str, dict] = {}
     actual = np.concatenate([fold["actual"] for fold in split["folds"]])
     for name in ranking:
         try:
-            point = final_predict(name, history, gap + HORIZON, top_three, annual_members)
+            point = final_predict(name, history, HORIZON, top_three, annual_members)
         except Exception as error:  # e.g. an optional model that only fails on the full series
             notes.append(f"{name} failed on the full history ({error}); skipped")
             continue
-        point = np.clip(np.asarray(point, dtype=float), 0.0, None)[gap:]
+        point = np.clip(np.asarray(point, dtype=float), 0.0, None)
         forecast = {
             "dates": [stamp.date() for stamp in future],
             "values": point.tolist(),
+            "september_total": float(
+                sum(value for stamp, value in zip(future, point) if stamp.month == 9)
+            ),
             "lower_80": None,
             "upper_80": None,
             "lower_95": None,
@@ -783,9 +830,10 @@ def forecast_all(
 
     notes.append(
         f"trained on {series['kept_start']} to {series['kept_end']} "
-        f"({len(history)} complete days); the {PROVISIONAL_DAYS} days after that are "
-        f"provisional actuals, and the forecast starts {future[0]:%Y-%m-%d}"
+        f"({len(history)} complete days); the forecast starts {future[0]:%Y-%m-%d} "
+        f"and runs {HORIZON} days to {future[-1]:%Y-%m-%d}"
     )
+    notes.append("September GMV is the sum of forecast days 2018-09-01 through 2018-09-30")
     notes.append(f"recent backtest: {BACKTEST_FOLDS} folds x {split['horizon']} days")
     if annual_scores:
         notes.append(
@@ -806,13 +854,11 @@ def forecast_all(
 
 
 def main() -> None:
-    items = data.build("Queries.sqlite")
-    result = forecast_all(items, [], [], "Queries.sqlite")
+    result = forecast_all("Queries.sqlite")
     history = result["history"]
     print(
         f"trained on {history['kept_start']} to {history['kept_end']} "
-        f"({len(history['values'])} days), provisional {len(history['provisional_values'])} days, "
-        f"data ends {history['data_end']}"
+        f"({len(history['values'])} complete days); data ends {history['data_end']}"
     )
     print(f"default model: {result['default_model']} | recent winner: {result['winner']}")
     for rank, row in enumerate(result["scores"], start=1):
@@ -830,7 +876,13 @@ def main() -> None:
     forecast = result["forecast"]
     frame = pd.Series(forecast["values"], index=pd.to_datetime(forecast["dates"]))
     print(f"\nforecast {forecast['dates'][0]} to {forecast['dates'][-1]}, total R$ {frame.sum():,.0f}")
-    print(frame.resample("MS").sum().round(0).to_string())
+    print(f"September GMV R$ {forecast['september_total']:,.0f}")
+
+    assert history["kept_start"] == date(2017, 1, 5)
+    assert history["kept_end"] == date(2018, 8, 20)
+    assert forecast["dates"][0] == date(2018, 8, 21)
+    assert forecast["dates"][-1] == date(2018, 9, 30)
+    assert len(forecast["dates"]) == 41
 
 
 if __name__ == "__main__":

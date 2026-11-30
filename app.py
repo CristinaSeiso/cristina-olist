@@ -404,10 +404,5 @@ with st.expander("Detailed tables and downloads"):
 
 st.divider()
 if st.toggle("Show sales forecast", key="show_forecast"):
-    result = data_forecast.forecast_all(
-        items,
-        selected_states,
-        selected_categories,
-        str(DATABASE_PATH),
-    )
+    result = data_forecast.forecast_all(str(DATABASE_PATH))
     view_forecast.render_forecast(result)

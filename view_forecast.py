@@ -12,7 +12,6 @@ import streamlit as st
 
 ACCENT = "#5B3FD1"
 FORECAST = "#7C5CFF"
-PROVISIONAL = "#94A3B8"
 
 # Stack order, bottom to top. Olist has no return status: canceled and
 # unavailable are the lost orders, and a pending order older than 30 days is
@@ -85,10 +84,10 @@ def _chart_option(result: dict, forecast: dict) -> dict:
     history = result["history"]
     statuses = result.get("statuses")
 
-    # One date axis: complete history, the provisional tail, then the forecast.
+    # One date axis: complete history, then the forecast.
     axis = list(history["dates"])
     seen = set(axis)
-    for day in history["provisional_dates"] + forecast["dates"]:
+    for day in forecast["dates"]:
         if day not in seen:
             axis.append(day)
             seen.add(day)
@@ -114,23 +113,6 @@ def _chart_option(result: dict, forecast: dict) -> dict:
 
     # Order value per status, stacked so the top edge is total order value.
     if statuses:
-        mark_area = None
-        if history["provisional_dates"]:
-            first_provisional = axis.index(history["provisional_dates"][0])
-            last_provisional = axis.index(history["provisional_dates"][-1])
-            mark_area = {
-                "silent": True,
-                "itemStyle": {"color": "rgba(148, 163, 184, 0.18)"},
-                "label": {
-                    "show": True,
-                    "position": "insideTop",
-                    "color": "#7C8299",
-                    "fontSize": 9.5,
-                    "formatter": "provisional",
-                },
-                "data": [[{"xAxis": first_provisional}, {"xAxis": last_provisional}]],
-                "z": 0,
-            }
         for name in LAYER_NAMES:
             values = statuses["layers"].get(name)
             if values is None:
@@ -148,8 +130,6 @@ def _chart_option(result: dict, forecast: dict) -> dict:
                 "areaStyle": {"color": colour, "opacity": 0.6},
                 "z": 2,
             }
-            if name == "Delivered" and mark_area is not None:
-                entry["markArea"] = mark_area
             series.append(entry)
 
     series.append(
@@ -167,7 +147,7 @@ def _chart_option(result: dict, forecast: dict) -> dict:
                 "silent": True,
                 "symbol": "none",
                 "label": {"show": False},
-                "lineStyle": {"color": PROVISIONAL, "type": "dashed", "width": 1},
+                "lineStyle": {"color": "#94A3B8", "type": "dashed", "width": 1},
                 "data": [{"xAxis": start_index}],
             },
         }
@@ -258,10 +238,9 @@ def _score_rows(result: dict) -> list[dict]:
 
 def _render_details(result: dict, selected_row: dict | None = None) -> None:
     """Caveats, run notes and method descriptions, folded into one expander."""
-    provisional = len(result["history"]["provisional_values"])
     statuses = result.get("statuses")
     lines = [
-        f"The last {provisional} days are provisional: delivery lag means recent orders were still arriving, so they are shown in grey and excluded from training.",
+        "Target: gross merchandise value by purchase date, all order statuses, item-price basis. Orders with no item rows are imputed at payment x size-bucket ratio.",
         "Backtest error is not a guarantee of future accuracy.",
         "Olist has no return status. Canceled and unavailable are the lost orders; pending orders older than 30 days are counted as unsolved, not as still in transit.",
     ]
@@ -291,7 +270,6 @@ def render_forecast(result: dict) -> None:
         st.caption(
             f"Actuals to {history['data_end']:%d %b %Y} · "
             f"{len(history['values'])} complete days · "
-            f"{len(history['provisional_values'])} provisional days held out · "
             f"forecast {default_forecast['dates'][0]:%d %b} – "
             f"{default_forecast['dates'][-1]:%d %b %Y}"
         )
@@ -310,9 +288,9 @@ def render_forecast(result: dict) -> None:
             options=names,
             key="forecast_model",
             help=(
-                "Recent WAPE is the error on the last complete days at the 30-day "
-                "horizon. Sep-Nov 2017 WAPE is the only annual holdout, so it is n/a "
-                "for models that need a prior year."
+                "Recent WAPE is the error on the last complete days at the 41-day "
+                "horizon (21 Aug – 30 Sep). Sep-Nov 2017 WAPE is the only annual "
+                "holdout, so it is n/a for models that need a prior year."
             ),
         )
         if names
@@ -321,7 +299,7 @@ def render_forecast(result: dict) -> None:
 
     st.caption(
         "Lower is better. **Recent WAPE** scores the last complete days at a "
-        "30-day horizon. **Sep-Nov 2017 WAPE** trains through Aug 2017 and tests "
+        "41-day horizon. **Sep-Nov 2017 WAPE** trains through Aug 2017 and tests "
         "the one November in the data; a model can win one column and lose the other."
     )
     st.dataframe(
@@ -353,13 +331,20 @@ def render_forecast(result: dict) -> None:
             _render_details(result, selected_row)
         return
 
+    if forecast.get("september_total") is not None:
+        st.metric(
+            "September 2018 GMV",
+            f"R$ {forecast['september_total']:,.0f}",
+            help="Sum of the 1–30 September forecast days.",
+        )
+
     st.echarts_chart(
         _chart_option(result, forecast),
         height=470,
         alt=(
             "Stacked daily order value by status, split into delivered, unsolved, "
-            "unavailable, canceled and processing, plus a 30-day revenue forecast "
-            "with an 80% band"
+            "unavailable, canceled and processing, plus a 41-day GMV forecast "
+            "(21 Aug – 30 Sep) with an 80% band"
         ),
     )
 
