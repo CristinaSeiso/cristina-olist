@@ -14,6 +14,7 @@ No Streamlit import. Run with: python data_forecast.py
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import warnings
@@ -699,6 +700,81 @@ def final_predict(
     )
 
 
+def build_forecast_entry(point, future, predicted, actual) -> dict:
+    """Forecast dict with the 80% and 95% residual bands from the backtest."""
+    point = np.clip(np.asarray(point, dtype=float), 0.0, None)
+    forecast = {
+        "dates": [stamp.date() for stamp in future],
+        "values": point.tolist(),
+        "september_total": float(
+            sum(value for stamp, value in zip(future, point) if stamp.month == 9)
+        ),
+        "lower_80": None,
+        "upper_80": None,
+        "lower_95": None,
+        "upper_95": None,
+    }
+    residuals = actual - predicted
+    if len(residuals) >= 3:
+        q10, q90 = np.percentile(residuals, [10, 90])
+        q025, q975 = np.percentile(residuals, [2.5, 97.5])
+        forecast["lower_80"] = np.clip(point + q10, 0.0, None).tolist()
+        forecast["upper_80"] = np.clip(point + q90, 0.0, None).tolist()
+        forecast["lower_95"] = np.clip(point + q025, 0.0, None).tolist()
+        forecast["upper_95"] = np.clip(point + q975, 0.0, None).tolist()
+    return forecast
+
+
+TIMESFM_LICENSE_NOTE = (
+    "TimesFM challenger rows are zero-shot predictions from google/timesfm-3.0-pytorch; "
+    "the weights are non-commercial/non-production. The ensemble remains the default."
+)
+
+
+def load_timesfm_artifact(
+    path: str,
+    series: dict,
+    history: pd.Series,
+    horizon: int,
+    artifact_path: str | Path | None = None,
+) -> tuple[dict | None, str | None]:
+    """Read the TimesFM artifact if it still matches the current extract.
+
+    Returns `(None, None)` when there is no artifact, and `(None, reason)` when
+    it cannot be trusted. The dashboard must never fail because of TimesFM.
+    """
+    artifact_path = (
+        Path(artifact_path)
+        if artifact_path is not None
+        else Path(__file__).with_name("timesfm_results.json")
+    )
+    if not artifact_path.exists():
+        return None, None
+    try:
+        with artifact_path.open("r", encoding="utf-8") as handle:
+            artifact = json.load(handle)
+    except (OSError, ValueError) as error:
+        return None, f"unreadable JSON ({type(error).__name__})"
+    if artifact.get("schema_version") != 1:
+        return None, f"schema_version {artifact.get('schema_version')!r} is not 1"
+    try:
+        modified = round(os.path.getmtime(path), 3)
+    except OSError as error:
+        return None, f"database unreadable ({type(error).__name__})"
+    if artifact.get("database_mtime") != modified:
+        return None, "database changed since the artifact was written"
+    if (
+        artifact.get("history_start") != str(series["kept_start"])
+        or artifact.get("history_end") != str(series["data_end"])
+    ):
+        return None, "history range does not match the current extract"
+    if artifact.get("n_days") != len(history):
+        return None, "history length does not match the current extract"
+    if artifact.get("horizon") != horizon:
+        return None, "horizon does not match the current backtest"
+    return artifact, None
+
+
 # --------------------------------------------------------------------------------------
 # Entry point
 # --------------------------------------------------------------------------------------
@@ -785,27 +861,50 @@ def forecast_all(database_path: str | Path) -> dict:
             notes.append(f"{name} failed on the full history ({error}); skipped")
             continue
         point = np.clip(np.asarray(point, dtype=float), 0.0, None)
-        forecast = {
-            "dates": [stamp.date() for stamp in future],
-            "values": point.tolist(),
-            "september_total": float(
-                sum(value for stamp, value in zip(future, point) if stamp.month == 9)
-            ),
-            "lower_80": None,
-            "upper_80": None,
-            "lower_95": None,
-            "upper_95": None,
-        }
         predicted = np.concatenate(results[name]["predictions"])
-        residuals = actual - predicted
-        if len(residuals) >= 3:
-            q10, q90 = np.percentile(residuals, [10, 90])
-            q025, q975 = np.percentile(residuals, [2.5, 97.5])
-            forecast["lower_80"] = np.clip(point + q10, 0.0, None).tolist()
-            forecast["upper_80"] = np.clip(point + q90, 0.0, None).tolist()
-            forecast["lower_95"] = np.clip(point + q025, 0.0, None).tolist()
-            forecast["upper_95"] = np.clip(point + q975, 0.0, None).tolist()
-        forecasts[name] = forecast
+        forecasts[name] = build_forecast_entry(point, future, predicted, actual)
+
+    challenger_rows: list[dict] = []
+    artifact, reason = load_timesfm_artifact(path, series, history, split["horizon"])
+    if reason:
+        notes.append(f"TimesFM artifact ignored: {reason}; rerun python timesfm_forecast.py.")
+    elif artifact:
+        notes.append(TIMESFM_LICENSE_NOTE)
+        expected_dates = [stamp.date().isoformat() for stamp in future]
+        for name, item in artifact.get("variants", {}).items():
+            try:
+                fold_predictions = [
+                    np.asarray(point, dtype=float) for point in item["predictions"]
+                ]
+                values = np.asarray(item["forecast"]["values"], dtype=float)
+                valid = (
+                    len(fold_predictions) == len(split["folds"])
+                    and all(len(point) == split["horizon"] for point in fold_predictions)
+                    and item["forecast"]["dates"] == expected_dates
+                    and len(values) == len(future)
+                    and np.isfinite(values).all()
+                    and all(np.isfinite(point).all() for point in fold_predictions)
+                )
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                notes.append(f"{name} skipped: artifact shape mismatch")
+                continue
+            predicted = np.concatenate(fold_predictions)
+            forecasts[name] = build_forecast_entry(values, future, predicted, actual)
+            annual_scores[name] = item.get("annual_wape")
+            challenger_rows.append(
+                {
+                    "model": name,
+                    "wape": wape(actual, predicted),
+                    "mae": mae(actual, predicted),
+                    "annual_wape": item.get("annual_wape"),
+                    "description": item.get("description")
+                    or MODEL_DESCRIPTIONS.get(name, ""),
+                    "bias": item.get("bias"),
+                    "challenger": True,
+                }
+            )
 
     if not forecasts:
         notes.append("every model failed on the full history; no forecast")
@@ -827,6 +926,8 @@ def forecast_all(database_path: str | Path) -> dict:
                 "description": MODEL_DESCRIPTIONS.get(name, ""),
             }
         )
+    scores.extend(challenger_rows)
+    scores.sort(key=lambda row: row["wape"])
 
     notes.append(
         f"trained on {series['kept_start']} to {series['kept_end']} "
