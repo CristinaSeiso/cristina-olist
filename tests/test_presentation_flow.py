@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import data
@@ -55,12 +56,33 @@ def test_seller_split_is_consistent() -> None:
     allowed, excluded = data.seller_split(items, 4)
     assert allowed is not None
     assert not set(allowed) & set(excluded)
-    quality = data.seller_base(items)
+    quality = data.seller_band_frame(items)
+    allowed_again, excluded_again = data.seller_split_from_quality(quality, 4)
+    assert allowed_again == allowed
+    assert excluded_again == excluded
     excluded_rows = quality[quality["seller_id"].isin(excluded)]
     assert (excluded_rows["rated_orders"] >= data.MIN_VOLUME).all()
     assert (excluded_rows["avg_rating"] < 4).all()
     # Every seller is either kept or excluded.
     assert len(allowed) + len(excluded) == len(quality)
+    assert set(quality["band"]).issubset(set(data.BAND_LABELS))
+
+
+def test_seller_table_filters_by_band() -> None:
+    sellers = pd.DataFrame(
+        {
+            "seller_id": ["a", "b", "c"],
+            "revenue": [10.0, 20.0, 30.0],
+            "orders": [50, 50, 50],
+            "avg_rating": [4.2, 3.5, 4.8],
+            "band": ["4.0–4.9", "3.0–3.9", "4.0–4.9"],
+        }
+    )
+    table = data.seller_table(
+        sellers, data.SELLER_MODES[0], "4.0–4.9", limit=10
+    )
+    assert set(table["seller_id"]) == {"a", "c"}
+    assert table["seller_id"].tolist() == ["c", "a"]
 
 
 @needs_database

@@ -915,8 +915,8 @@ def seller_split(
 BAND_LABELS = ("5.0", "4.0–4.9", "3.0–3.9", "below 3.0", "unrated")
 
 
-def seller_rating_bands(items: pd.DataFrame, sales: pd.DataFrame) -> dict:
-    """Share of the window GMV by the seller's all-time rating band."""
+def seller_band_frame(items: pd.DataFrame) -> pd.DataFrame:
+    """All-time rating band for every seller, plus the counts behind it."""
     quality = seller_base(items)
 
     def band(row: pd.Series) -> str:
@@ -931,6 +931,39 @@ def seller_rating_bands(items: pd.DataFrame, sales: pd.DataFrame) -> dict:
         return "below 3.0"
 
     quality["band"] = quality.apply(band, axis=1)
+    return quality[["seller_id", "avg_rating", "rated_orders", "band"]]
+
+
+def seller_split_from_quality(
+    quality: pd.DataFrame, min_stars: int
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """Seller IDs kept and excluded by a whole-star rating floor."""
+    if not min_stars:
+        return None, ()
+    classified = quality["rated_orders"] >= MIN_VOLUME
+    excluded = quality.loc[
+        classified & (quality["avg_rating"] < min_stars), "seller_id"
+    ]
+    allowed = quality.loc[~quality["seller_id"].isin(excluded), "seller_id"]
+    return tuple(sorted(allowed)), tuple(sorted(excluded))
+
+
+def seller_split(
+    items: pd.DataFrame, min_stars: int
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """Seller IDs kept and excluded by a whole-star rating floor.
+
+    Sellers with fewer than MIN_VOLUME rated orders are unclassified and stay
+    in, so one bad review cannot condemn a new seller.
+    """
+    return seller_split_from_quality(seller_band_frame(items), min_stars)
+
+
+def seller_rating_bands(
+    items: pd.DataFrame, sales: pd.DataFrame, quality: pd.DataFrame | None = None
+) -> dict:
+    """Share of the window GMV by the seller's all-time rating band."""
+    quality = seller_band_frame(items) if quality is None else quality
     revenue = (
         sales.dropna(subset=["seller_id"])
         .groupby("seller_id")["price"]
@@ -1018,22 +1051,28 @@ def scenario_focus(
 
 
 def seller_table(
-    sellers: pd.DataFrame, mode: str = "Top by revenue"
+    sellers: pd.DataFrame,
+    mode: str = "Top by revenue",
+    band: str | None = None,
+    limit: int = 5,
 ) -> pd.DataFrame:
-    """Fixed top five sellers for the selected seller mode.
+    """Top sellers for the selected mode and optional all-time rating band.
 
     Top by revenue has no volume floor. Both rating modes require MIN_VOLUME.
     """
+    table = sellers
+    if band and band != "all":
+        table = table[table["band"] == band]
     if mode == SELLER_MODES[0]:
-        return sellers.sort_values("revenue", ascending=False).head(5).copy()
+        return table.sort_values("revenue", ascending=False).head(limit).copy()
 
-    eligible = sellers[
-        (sellers["orders"] >= MIN_VOLUME) & sellers["avg_rating"].notna()
+    eligible = table[
+        (table["orders"] >= MIN_VOLUME) & table["avg_rating"].notna()
     ].copy()
     ascending = mode == SELLER_MODES[2]
     return eligible.sort_values(
         ["avg_rating", "revenue"], ascending=[ascending, False]
-    ).head(5).copy()
+    ).head(limit).copy()
 
 
 # --------------------------------------------------------------------------------------
@@ -1119,8 +1158,13 @@ def build_dashboard(
 
     # 6. Sellers.
     sellers = seller_performance(sales, previous)
+    quality = seller_band_frame(df)
+    sellers = sellers.merge(
+        quality[["seller_id", "band"]], on="seller_id", how="left"
+    )
+    sellers["band"] = sellers["band"].fillna("unrated")
     seller_totals = seller_overall(sales)
-    seller_bands = seller_rating_bands(df, sales)
+    seller_bands = seller_rating_bands(df, sales, quality)
 
     return {
         "sales_start": sales_start,

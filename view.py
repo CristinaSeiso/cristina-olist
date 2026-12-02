@@ -517,6 +517,7 @@ CSS = """.stApp {
         font-variant-numeric: tabular-nums;
     }
     .gap-row b.bad { color: #D6455D; }
+    .gap-note { margin-top: 9px; font-size: 10.5px; color: #8A91AA; line-height: 1.4; }
     .focus-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .focus-col {
         background: #FFFFFF; border: 1px solid #E6E9F4; border-radius: 18px;
@@ -560,9 +561,11 @@ CSS = """.stApp {
     .seller-row { padding: 9px 0; border-bottom: 1px solid #F1F3F8; }
     .seller-row:last-child { border-bottom: none; }
     .seller-name {
+        display: flex; align-items: center; gap: 6px;
         font-size: 12px; font-weight: 600; color: #232A45;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .seller-name .band-dot { flex: none; }
     .seller-category {
         font-size: 11.5px; color: #4E566F;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1092,14 +1095,17 @@ BAND_COLORS = {
 
 def render_seller_bands(bands: dict) -> None:
     """Stacked strip of window GMV by the seller's all-time rating band."""
-    rows = bands.get("bands") or []
-    if not rows or sum(row["share"] for row in rows) <= 0:
+    rows = [
+        row
+        for row in bands.get("bands") or []
+        if round(row["share"] * 100, 1) > 0
+    ]
+    if not rows:
         return
     segments = "".join(
         f'<span class="band-seg" style="width:{row["share"] * 100:.2f}%;'
         f'background:{BAND_COLORS[row["label"]]}"></span>'
         for row in rows
-        if row["share"] > 0
     )
     legend = "".join(
         f'<span><i class="band-dot" style="background:{BAND_COLORS[row["label"]]}"></i>'
@@ -1149,9 +1155,16 @@ def render_seller_summary(overall: dict) -> None:
     )
 
 
-def render_seller_table(sellers: pd.DataFrame, has_comparison: bool) -> None:
+def render_seller_table(
+    sellers: pd.DataFrame, has_comparison: bool, band: str = "all"
+) -> None:
     if sellers.empty:
-        st.html('<div class="empty">No sellers in this selection.</div>')
+        message = (
+            "No sellers in this selection."
+            if band == "all"
+            else f"No sellers in the {band} band for this selection."
+        )
+        st.html(f'<div class="empty">{message}</div>')
         return
 
     rows = []
@@ -1162,10 +1175,15 @@ def render_seller_table(sellers: pd.DataFrame, has_comparison: bool) -> None:
             and seller.product_category_english
             else "n/a"
         )
+        band_label = str(getattr(seller, "band", "unrated"))
+        band_dot = (
+            f'<i class="band-dot" style="background:{BAND_COLORS.get(band_label, "#94A3B8")}" '
+            f'title="All-time rating band: {html.escape(band_label)}"></i>'
+        )
         rows.append(
             f"""
             <div class="seller-row">
-              <div class="seller-name">{html.escape(str(seller.seller_id)[:10].upper())}…</div>
+              <div class="seller-name">{band_dot}{html.escape(str(seller.seller_id)[:10].upper())}…</div>
               <div class="seller-category">{html.escape(category)}</div>
               <div class="seller-revenue">{money(seller.revenue)}</div>
               <div class="seller-share">{seller.share:.2f}%</div>
@@ -1177,15 +1195,20 @@ def render_seller_table(sellers: pd.DataFrame, has_comparison: bool) -> None:
         )
     st.html(
         '<div class="seller-table">'
-        '<div class="seller-head"><span>Seller</span><span>Top category</span>'
-        "<span>Revenue</span><span>Share</span><span>Rating</span>"
+        '<div class="seller-head"><span>Seller</span>'
+        '<span title="Highest-revenue category within the selected months, regions and categories">'
+        "Top category in scope</span>"
+        "<span>Revenue</span><span>Share</span>"
+        '<span title="Average review score in the selected months">Rating (period)</span>'
         "<span>% late</span><span>Change</span></div>" + "".join(rows) + "</div>"
     )
 
 
 def render_seller_note() -> None:
     render_card_note(
-        "Top category = the seller's highest-revenue category. "
-        "% late = deliveries after the promised date."
+        "Top category in scope = the seller's highest-revenue category within the "
+        "selected months, regions and categories. Rating is for the selected months. "
+        "The band dot is the all-time rating with at least 10 reviews. % late = "
+        "deliveries after the promised date."
     )
 

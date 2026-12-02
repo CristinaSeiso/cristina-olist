@@ -342,15 +342,18 @@ def _render_gap_card(scenario: dict, requested: dict) -> None:
     share = scenario.get("gap_share")
     gap_text = "n/a" if gap is None else _money(gap)
     share_text = "" if share is None else f" · {share * 100:.1f}%"
+    excluded = scenario.get("excluded")
+    excluded_text = f"{excluded:,} sellers excluded" if excluded else ""
     st.html(
         f"""
         <div class="gap-card">
-          <div class="gap-head">September 2018 GMV · {html.escape(_scope_label(requested))}</div>
+          <div class="gap-head">September 2018 forecast · {html.escape(_scope_label(requested))}</div>
           <div class="gap-row">
             <div><span>All sellers</span><b>{_money(all_total) if all_total is not None else "n/a"}</b></div>
             <div><span>Rated {scenario["cut"]}+</span><b>{_money(scoped_total) if scoped_total is not None else "n/a"}</b></div>
             <div><span>Gap</span><b class="bad">{gap_text}{share_text}</b></div>
           </div>
+          <div class="gap-note">{excluded_text} · Both scopes are refitted, so the gap is a forecast difference. Where to act shows the excluded sellers' actual revenue.</div>
         </div>
         """
     )
@@ -454,10 +457,14 @@ def render_forecast(
 
     if timesfm_key is None:
         filters = result.get("filters") or {}
-        if filters.get("states") or filters.get("categories"):
+        if (
+            filters.get("states")
+            or filters.get("categories")
+            or filters.get("sellers")
+        ):
             st.caption(
-                "TimesFM 3 is shown only for all regions and categories; it is "
-                "trained on total GMV."
+                "TimesFM 3 is trained on total GMV, so it is hidden when a filter "
+                "or rating scenario is applied."
             )
         else:
             st.caption("TimesFM 3 is not available for this run.")
@@ -581,3 +588,6 @@ def render_focus(scenario: dict | None) -> None:
         "Regions", "Region", scenario.get("states") or [], lambda name: name
     )
     st.html(f'<div class="focus-grid">{categories}{states}</div>')
+    st.caption(
+        "Large gap plus growing good sellers means the gap is closeable there."
+    )

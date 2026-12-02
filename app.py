@@ -112,6 +112,7 @@ for key, value in (
     ("category_mode", data.RANKING_MODES[0]),
     ("map_mode", data.MAP_MODES[0]),
     ("seller_mode", data.SELLER_MODES[0]),
+    ("seller_band", "all"),
     ("product_mode", data.RANKING_MODES[0]),
     ("forecast_seller_cut", 0),
 ):
@@ -144,6 +145,7 @@ def reset_filters() -> None:
         percentile_metric=data.PERCENTILE_METRICS[0],
         percentile_range=data.PERCENTILE_DEFAULT_RANGE,
         forecast_seller_cut=0,
+        seller_band="all",
     )
 
 
@@ -498,8 +500,8 @@ view.render_section_header(
     "Sellers", "Revenue, rating and delivery against the promise"
 )
 with st.container(key="panel_sellers"):
-    seller_header, seller_mode_column = st.columns(
-        [3.2, 1.2], vertical_alignment="center"
+    seller_header, seller_mode_column, band_column = st.columns(
+        [2.4, 1.2, 1.2], vertical_alignment="center"
     )
     with seller_header:
         view.render_panel_header(
@@ -515,13 +517,35 @@ with st.container(key="panel_sellers"):
             key="seller_mode",
             label_visibility="collapsed",
         )
+    with band_column:
+        seller_band = st.selectbox(
+            "Rating band",
+            options=["all", *data.BAND_LABELS],
+            format_func=lambda band: "All bands" if band == "all" else band,
+            key="seller_band",
+            label_visibility="collapsed",
+            help="All-time seller rating band. Filters the table only.",
+        )
 
     view.render_seller_summary(bundle["seller_overall"])
     view.render_seller_bands(bundle["seller_bands"])
+    seller_limit = 5 if seller_band == "all" else 10
     view.render_seller_table(
-        data.seller_table(bundle["sellers"], seller_mode), bundle["has_comparison"]
+        data.seller_table(
+            bundle["sellers"], seller_mode, seller_band, seller_limit
+        ),
+        bundle["has_comparison"],
+        seller_band,
     )
     view.render_seller_note()
+
+# One all-time quality frame feeds the scenario labels and the forecast cut.
+seller_quality = data.seller_band_frame(items)
+seller_total = len(seller_quality)
+seller_excluded = {0: 0}
+for stars in range(1, 6):
+    _, excluded_for_label = data.seller_split_from_quality(seller_quality, stars)
+    seller_excluded[stars] = len(excluded_for_label)
 
 view.render_section_header("Forecast", "What does the next month look like?")
 # The forecast follows the region and category filters plus the seller rating
@@ -535,7 +559,11 @@ st.session_state.setdefault("forecast_fallback", False)
 cut = st.selectbox(
     "Seller rating scenario",
     options=[0, 1, 2, 3, 4, 5],
-    format_func=lambda stars: "All sellers" if stars == 0 else f"{stars}+ stars",
+    format_func=lambda stars: (
+        f"All sellers · {seller_total:,}"
+        if stars == 0
+        else f"{stars}+ stars · {seller_excluded[stars]:,} excluded"
+    ),
     key="forecast_seller_cut",
     help=(
         "All-time seller rating with at least 10 rated orders. Sellers below the "
@@ -553,7 +581,7 @@ with st.spinner("Fitting forecast models…"):
             str(DATABASE_PATH), forecast_scope[0], forecast_scope[1]
         )
     else:
-        allowed, excluded = data.seller_split(items, cut)
+        allowed, excluded = data.seller_split_from_quality(seller_quality, cut)
         if not allowed:
             st.warning("No seller has a rating at or above this cut.")
             st.stop()
@@ -590,6 +618,7 @@ with st.spinner("Fitting forecast models…"):
         )
         scenario = {
             "cut": cut,
+            "excluded": len(excluded),
             "all_total": all_total,
             "scoped_total": scoped_total,
             "gap": gap,
