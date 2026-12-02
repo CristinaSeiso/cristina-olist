@@ -54,8 +54,6 @@ def get_category_scope(
     start: date,
     end: date,
     comparison_mode: str,
-    custom_start: date,
-    custom_end: date,
     minimum_date: date,
     maximum_date: date,
     metric: str,
@@ -74,8 +72,6 @@ def get_category_scope(
         start,
         end,
         comparison_mode,
-        custom_start,
-        custom_end,
         minimum_date,
         maximum_date,
         [],
@@ -103,19 +99,21 @@ except Exception as error:  # noqa: BLE001 - surface any source problem in the U
 
 view.render_styles()
 options = data.options(items)
-DEFAULT_SALES, DEFAULT_COMPARISON = data.default_periods(options["maximum_date"])
+MONTHS = data.complete_months(items)
+DEFAULT_START, DEFAULT_END = data.default_periods(MONTHS)
 for key, value in (
-    ("sales_period", DEFAULT_SALES),
-    ("comparison_period", DEFAULT_COMPARISON),
+    ("period_start", DEFAULT_START),
+    ("period_end", DEFAULT_END),
     ("comparison_mode", data.PREVIOUS_PERIOD),
     ("state_filter", []),
     ("category_filter", []),
-    ("location_view", "Cities" if options["city_complete"] else "States"),
+    ("location_view", "States"),
     ("location_mode", data.RANKING_MODES[0]),
     ("category_mode", data.RANKING_MODES[0]),
     ("map_mode", data.MAP_MODES[0]),
     ("seller_mode", data.SELLER_MODES[0]),
     ("product_mode", data.RANKING_MODES[0]),
+    ("forecast_seller_cut", 0),
 ):
     st.session_state.setdefault(key, value)
 
@@ -136,8 +134,8 @@ def reset_filters() -> None:
     for category in options["categories"]:
         st.session_state[f"cat_{category}"] = False
     st.session_state.update(
-        sales_period=DEFAULT_SALES,
-        comparison_period=DEFAULT_COMPARISON,
+        period_start=DEFAULT_START,
+        period_end=DEFAULT_END,
         comparison_mode=data.PREVIOUS_PERIOD,
         state_filter=[],
         category_filter=[],
@@ -145,31 +143,36 @@ def reset_filters() -> None:
         category_source=data.CATEGORY_SOURCES[0],
         percentile_metric=data.PERCENTILE_METRICS[0],
         percentile_range=data.PERCENTILE_DEFAULT_RANGE,
+        forecast_seller_cut=0,
     )
 
 
 view.render_page_header(options["minimum_date"], options["maximum_date"])
 
 with st.container(key="filter_bar"):
-    period, comparison, reset = st.columns(
-        [1.6, 1.6, 0.42], gap="medium", vertical_alignment="bottom"
+    start_col, end_col, comparison, reset = st.columns(
+        [1.0, 1.0, 1.5, 0.42], gap="medium", vertical_alignment="bottom"
     )
-    sales_range = period.date_input(
-        "Sales period",
-        key="sales_period",
-        min_value=options["minimum_date"],
-        max_value=options["maximum_date"],
-        format="DD/MM/YYYY",
-        help="Every panel below is limited to this window.",
+    format_month = lambda value: value.strftime("%b %Y")
+    start_month = start_col.selectbox(
+        "From month",
+        options=MONTHS,
+        format_func=format_month,
+        key="period_start",
+        help="Complete months only. The forecast always uses the full history.",
     )
+    if st.session_state.get("period_end", DEFAULT_END) < start_month:
+        st.session_state["period_end"] = start_month
+    end_month = end_col.selectbox(
+        "To month",
+        options=[month for month in MONTHS if month >= start_month],
+        format_func=format_month,
+        key="period_end",
+    )
+    sales_start, sales_end = start_month, data.month_end(end_month)
 
-    # The mode selector replaces the always-on comparison date input.
-    if isinstance(sales_range, (tuple, list)) and len(sales_range) == 2:
-        preview_start, preview_end = sales_range
-    else:
-        preview_start, preview_end = st.session_state["sales_period"]
     available_modes = data.comparison_modes(
-        preview_start, preview_end, options["minimum_date"], options["maximum_date"]
+        sales_start, sales_end, options["minimum_date"], options["maximum_date"]
     )
     if st.session_state.get("comparison_mode") not in available_modes:
         st.session_state["comparison_mode"] = data.PREVIOUS_PERIOD
@@ -178,26 +181,12 @@ with st.container(key="filter_bar"):
         options=available_modes,
         key="comparison_mode",
         help=(
-            "Previous period uses the same number of days immediately before the "
-            "sales period. Year over year shifts it back one year. Custom reveals "
-            "the comparison date picker."
+            "Previous period uses the same number of complete months immediately "
+            "before the sales period. Year over year uses the same months one year "
+            "earlier."
         ),
     )
     reset.button("Reset", key="reset_filters", on_click=reset_filters, width="stretch")
-
-    # Custom is the only place the comparison date picker appears.
-    if comparison_mode == data.CUSTOM:
-        custom_column, _ = st.columns([1.05, 4.4], gap="medium")
-        custom_range = custom_column.date_input(
-            "Comparison period",
-            key="comparison_period",
-            min_value=options["minimum_date"],
-            max_value=options["maximum_date"],
-            format="DD/MM/YYYY",
-            help="Used only in Custom mode.",
-        )
-    else:
-        custom_range = None
 
     # Visible category list. The checkbox keys are the source of truth in
     # manual mode; percentile mode derives its own list for the period.
@@ -224,35 +213,15 @@ with st.container(key="filter_bar"):
     percentile_range = st.session_state.get(
         "percentile_range", data.PERCENTILE_DEFAULT_RANGE
     )
-    if (
-        comparison_mode == data.CUSTOM
-        and isinstance(custom_range, (tuple, list))
-        and len(custom_range) == 2
-    ):
-        comparison_custom_start, comparison_custom_end = custom_range
-    else:
-        stored_comparison = st.session_state.get(
-            "comparison_period", DEFAULT_COMPARISON
-        )
-        if isinstance(stored_comparison, (tuple, list)) and len(stored_comparison) == 2:
-            comparison_custom_start, comparison_custom_end = stored_comparison
-        else:
-            comparison_custom_start, comparison_custom_end = DEFAULT_COMPARISON
 
     percentile_scope = None
-    if (
-        category_source == data.PERCENTILE_SOURCE
-        and isinstance(sales_range, (tuple, list))
-        and len(sales_range) == 2
-    ):
+    if category_source == data.PERCENTILE_SOURCE:
         percentile_scope = get_category_scope(
             str(DATABASE_PATH),
             database_mtime,
-            preview_start,
-            preview_end,
+            sales_start,
+            sales_end,
             comparison_mode,
-            comparison_custom_start,
-            comparison_custom_end,
             options["minimum_date"],
             options["maximum_date"],
             percentile_metric,
@@ -391,19 +360,6 @@ with st.container(key="filter_bar"):
     else:
         selected_categories = manual_categories
 
-if not isinstance(sales_range, (tuple, list)) or len(sales_range) != 2:
-    st.info("Pick an end date for the sales period.")
-    st.stop()
-if comparison_mode == data.CUSTOM and (
-    not isinstance(custom_range, (tuple, list)) or len(custom_range) != 2
-):
-    st.info("Pick an end date for the comparison period.")
-    st.stop()
-
-sales_start, sales_end = sales_range
-if sales_start > sales_end:
-    sales_start, sales_end = sales_end, sales_start
-
 if source == data.PERCENTILE_SOURCE and not selected_categories:
     st.warning(
         "No categories fall inside this percentile range for the selected period. "
@@ -422,25 +378,12 @@ if source == data.PERCENTILE_SOURCE and selected_categories:
         "comparison": comparison_mode,
     }
 
-if comparison_mode == data.CUSTOM:
-    custom_start, custom_end = custom_range
-    if custom_start > custom_end:
-        custom_start, custom_end = custom_end, custom_start
-else:
-    stored_comparison = st.session_state.get("comparison_period", DEFAULT_COMPARISON)
-    if isinstance(stored_comparison, (tuple, list)) and len(stored_comparison) == 2:
-        custom_start, custom_end = stored_comparison
-    else:
-        custom_start, custom_end = DEFAULT_COMPARISON
-
 try:
     bundle = data.build_dashboard(
         items,
         sales_start,
         sales_end,
         comparison_mode,
-        custom_start,
-        custom_end,
         options["minimum_date"],
         options["maximum_date"],
         selected_states,
@@ -467,21 +410,9 @@ view.render_kpis(bundle)
 view.render_sales_panel(bundle)
 
 view.render_section_header(
-    "Assortment", "Products and categories, ranked in the current window"
+    "Assortment", "What sells, by category and product"
 )
-products_column, growth_column = st.columns(2, gap="medium")
-with products_column:
-    with st.container(key="panel_products"):
-        view.render_panel_header(
-            "Products", "Sales, change and rating", "5 rows", compact=True
-        )
-        product_mode = st.selectbox(
-            "Product ranking",
-            options=list(data.RANKING_MODES),
-            key="product_mode",
-            label_visibility="collapsed",
-        )
-        view.render_product_table(bundle["product_tables"][product_mode])
+growth_column, products_column = st.columns(2, gap="medium")
 with growth_column:
     with st.container(key="panel_growth"):
         view.render_panel_header(
@@ -494,6 +425,18 @@ with growth_column:
             label_visibility="collapsed",
         )
         view.render_category_table(bundle["category_tables"][category_mode])
+with products_column:
+    with st.container(key="panel_products"):
+        view.render_panel_header(
+            "Products", "Sales, change and rating", "5 rows", compact=True
+        )
+        product_mode = st.selectbox(
+            "Product ranking",
+            options=list(data.RANKING_MODES),
+            key="product_mode",
+            label_visibility="collapsed",
+        )
+        view.render_product_table(bundle["product_tables"][product_mode])
 
 view.render_section_header("Geography", "Where the sales come from")
 locations_column, map_column = st.columns([0.9, 1.1], gap="medium")
@@ -574,38 +517,103 @@ with st.container(key="panel_sellers"):
         )
 
     view.render_seller_summary(bundle["seller_overall"])
+    view.render_seller_bands(bundle["seller_bands"])
     view.render_seller_table(
         data.seller_table(bundle["sellers"], seller_mode), bundle["has_comparison"]
     )
     view.render_seller_note()
 
-view.render_section_header("Forecast", "Ensemble and TimesFM 3")
-# The forecast follows the region and category filters, never the date picker:
-# the chart slider is its only time control. The national override resets when
-# the scope changes, so a new selection never inherits an old fallback.
+view.render_section_header("Forecast", "What does the next month look like?")
+# The forecast follows the region and category filters plus the seller rating
+# scenario, never the date picker: the chart slider is its only time control.
 forecast_scope = (tuple(selected_states), tuple(selected_categories))
 if st.session_state.get("forecast_scope") != forecast_scope:
     st.session_state["forecast_scope"] = forecast_scope
     st.session_state["forecast_fallback"] = False
 st.session_state.setdefault("forecast_fallback", False)
 
-if st.toggle("Show sales forecast", key="show_forecast"):
-    use_national = bool(st.session_state["forecast_fallback"])
-    with st.spinner("Fitting forecast models…"):
-        if use_national:
-            result = data_forecast.forecast_all(str(DATABASE_PATH))
-        else:
-            result = data_forecast.forecast_all(
-                str(DATABASE_PATH), forecast_scope[0], forecast_scope[1]
-            )
-    view_forecast.render_forecast(
-        result,
-        requested={
-            "states": list(forecast_scope[0]),
-            "categories": list(forecast_scope[1]),
-            "segment": category_segment,
-        },
-        fallback=use_national,
-        on_fallback=lambda: st.session_state.update(forecast_fallback=True),
-        on_clear_fallback=lambda: st.session_state.update(forecast_fallback=False),
-    )
+cut = st.selectbox(
+    "Seller rating scenario",
+    options=[0, 1, 2, 3, 4, 5],
+    format_func=lambda stars: "All sellers" if stars == 0 else f"{stars}+ stars",
+    key="forecast_seller_cut",
+    help=(
+        "All-time seller rating with at least 10 rated orders. Sellers below the "
+        "cut leave the forecast and the gap only; the panels above keep every seller."
+    ),
+)
+
+use_national = bool(st.session_state["forecast_fallback"])
+scenario = None
+with st.spinner("Fitting forecast models…"):
+    if use_national:
+        result = data_forecast.forecast_all(str(DATABASE_PATH))
+    elif cut == 0:
+        result = data_forecast.forecast_all(
+            str(DATABASE_PATH), forecast_scope[0], forecast_scope[1]
+        )
+    else:
+        allowed, excluded = data.seller_split(items, cut)
+        if not allowed:
+            st.warning("No seller has a rating at or above this cut.")
+            st.stop()
+        result = data_forecast.forecast_all(
+            str(DATABASE_PATH), forecast_scope[0], forecast_scope[1], allowed
+        )
+        all_result = data_forecast.forecast_all(
+            str(DATABASE_PATH), forecast_scope[0], forecast_scope[1]
+        )
+        all_total = (
+            all_result["forecast"]["september_total"]
+            if all_result["forecast"]
+            else None
+        )
+        scoped_total = (
+            result["forecast"]["september_total"] if result["forecast"] else None
+        )
+        gap = (
+            all_total - scoped_total
+            if all_total is not None and scoped_total is not None
+            else None
+        )
+        focus = data.scenario_focus(
+            items,
+            allowed,
+            excluded,
+            sales_start,
+            sales_end,
+            comparison_mode,
+            options["minimum_date"],
+            options["maximum_date"],
+            selected_states,
+            selected_categories,
+        )
+        scenario = {
+            "cut": cut,
+            "all_total": all_total,
+            "scoped_total": scoped_total,
+            "gap": gap,
+            "gap_share": gap / all_total if gap is not None and all_total else None,
+            "categories": focus["categories"],
+            "states": focus["states"],
+        }
+
+view_forecast.render_forecast(
+    result,
+    requested={
+        "states": list(forecast_scope[0]),
+        "categories": list(forecast_scope[1]),
+        "segment": category_segment,
+    },
+    fallback=use_national,
+    scenario=scenario,
+    on_fallback=lambda: st.session_state.update(forecast_fallback=True),
+    on_clear_fallback=lambda: st.session_state.update(forecast_fallback=False),
+)
+
+view.render_section_header(
+    "Where to act",
+    f"Excluded seller revenue · {sales_start:%b %Y} – {sales_end:%b %Y}, "
+    "with good-seller growth",
+)
+view_forecast.render_focus(scenario)

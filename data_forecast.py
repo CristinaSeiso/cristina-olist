@@ -120,23 +120,36 @@ CATEGORY_ENGLISH_SQL = """
 """
 
 
-def _category_items_sql(categories: tuple[str, ...]) -> str:
-    """Order-item sums for one category selection, or empty for no filter.
+def _category_items_sql(
+    categories: tuple[str, ...], seller_filter: bool = False
+) -> str:
+    """Order-item sums for one category and/or seller selection.
 
     The CASE mirrors the Merged_raw_data_delivered view, so the filter values
     match the category options the dashboard offers ('others', 'gaming PC',
-    'portable kitchen appliances and food processors').
+    'portable kitchen appliances and food processors'). A seller filter reads
+    the `allowed_sellers` temp table, which the caller creates.
     """
-    if not categories:
+    if not categories and not seller_filter:
         return ""
-    marks = ", ".join("?" * len(categories))
+    clauses: list[str] = []
+    joins = ""
+    if categories:
+        marks = ", ".join("?" * len(categories))
+        joins = """
+            LEFT JOIN Raw_products p ON p.product_id = oi.product_id
+            LEFT JOIN Raw_product_category pc
+                ON pc.product_category_name = p.product_category_name
+        """
+        clauses.append(f"{CATEGORY_ENGLISH_SQL} IN ({marks})")
+    if seller_filter:
+        clauses.append("oi.seller_id IN (SELECT seller_id FROM allowed_sellers)")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return f"""
         SELECT oi.order_id, SUM(CAST(oi.price AS REAL)) AS item_value
         FROM Raw_order_item oi
-        LEFT JOIN Raw_products p ON p.product_id = oi.product_id
-        LEFT JOIN Raw_product_category pc
-            ON pc.product_category_name = p.product_category_name
-        WHERE {CATEGORY_ENGLISH_SQL} IN ({marks})
+        {joins}
+        {where}
         GROUP BY oi.order_id
     """
 
@@ -145,6 +158,7 @@ def _daily_totals(
     database_path: str | Path,
     states: tuple[str, ...],
     categories: tuple[str, ...],
+    seller_ids: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Daily GMV, imputed GMV and order count for one scope.
 
@@ -153,6 +167,10 @@ def _daily_totals(
     payment-only orders lose their imputation instead of being attributed to a
     category they do not have. State filters go through Raw_customer and keep
     the payment imputation for canceled and unavailable orders.
+
+    A seller filter keeps orders with items from the allowed sellers and orders
+    with no item rows at all (which have no seller), so the same orders stay in
+    the all-seller and filtered series.
     """
     state_clause = ""
     if states:
@@ -162,36 +180,40 @@ def _daily_totals(
             f"SELECT customer_id FROM Raw_customer WHERE customer_state IN ({marks}))"
         )
 
+    seller_filter = bool(seller_ids)
+    imputation = """
+        SUM(
+            CASE
+                WHEN i.order_id IS NULL AND p.payment_value IS NOT NULL
+                    AND o.order_id NOT IN (SELECT order_id FROM has_items) THEN
+                    p.payment_value * CASE
+                        WHEN p.payment_value < 100  THEN 0.743
+                        WHEN p.payment_value < 150  THEN 0.830
+                        WHEN p.payment_value < 200  THEN 0.851
+                        WHEN p.payment_value < 300  THEN 0.869
+                        WHEN p.payment_value < 500  THEN 0.893
+                        WHEN p.payment_value < 1000 THEN 0.924
+                        ELSE 0.947
+                    END
+                ELSE 0.0
+            END
+        )
+    """
     if categories:
-        items_sql = _category_items_sql(categories)
+        items_sql = _category_items_sql(categories, seller_filter)
         imputed_sql = "SUM(0.0)"
         orders_sql = "COUNT(DISTINCT i.order_id)"
     else:
-        items_sql = """
+        items_sql = _category_items_sql((), seller_filter) or """
             SELECT order_id, SUM(CAST(price AS REAL)) AS item_value
             FROM Raw_order_item
             GROUP BY order_id
         """
-        imputed_sql = """
-            SUM(
-                CASE
-                    WHEN i.order_id IS NULL AND p.payment_value IS NOT NULL THEN
-                        p.payment_value * CASE
-                            WHEN p.payment_value < 100  THEN 0.743
-                            WHEN p.payment_value < 150  THEN 0.830
-                            WHEN p.payment_value < 200  THEN 0.851
-                            WHEN p.payment_value < 300  THEN 0.869
-                            WHEN p.payment_value < 500  THEN 0.893
-                            WHEN p.payment_value < 1000 THEN 0.924
-                            ELSE 0.947
-                        END
-                    ELSE 0.0
-                END
-            )
-        """
+        imputed_sql = imputation
         orders_sql = (
             "COUNT(DISTINCT CASE WHEN i.order_id IS NOT NULL "
-            "OR p.payment_value IS NOT NULL THEN o.order_id END)"
+            "OR (p.payment_value IS NOT NULL AND o.order_id NOT IN "
+            "(SELECT order_id FROM has_items)) THEN o.order_id END)"
         )
 
     query = f"""
@@ -200,7 +222,8 @@ def _daily_totals(
             SELECT order_id, SUM(CAST(payment_value AS REAL)) AS payment_value
             FROM Raw_payments
             GROUP BY order_id
-        )
+        ),
+        has_items AS (SELECT DISTINCT order_id FROM Raw_order_item)
         SELECT
             date(o.order_purchase_timestamp) AS day,
             SUM(COALESCE(i.item_value, 0.0)) AS item_value,
@@ -217,6 +240,15 @@ def _daily_totals(
     # WHERE clause, so their parameters bind first.
     params = [*categories, *states]
     with sqlite3.connect(database_path) as connection:
+        if seller_filter:
+            connection.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS allowed_sellers "
+                "(seller_id TEXT PRIMARY KEY)"
+            )
+            connection.executemany(
+                "INSERT OR IGNORE INTO allowed_sellers (seller_id) VALUES (?)",
+                [(seller,) for seller in seller_ids],
+            )
         return pd.read_sql_query(
             query, connection, params=params, parse_dates=["day"]
         )
@@ -226,6 +258,7 @@ def build_sales_series(
     database_path: str | Path,
     states: tuple[str, ...] = (),
     categories: tuple[str, ...] = (),
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Daily GMV by purchase date for one dashboard scope, trimmed for gaps.
 
@@ -242,8 +275,13 @@ def build_sales_series(
     """
     states = tuple(states)
     categories = tuple(categories)
-    filters = {"states": list(states), "categories": list(categories)}
-    frame = _daily_totals(database_path, states, categories)
+    seller_ids = tuple(seller_ids)
+    filters = {
+        "states": list(states),
+        "categories": list(categories),
+        "sellers": len(seller_ids),
+    }
+    frame = _daily_totals(database_path, states, categories, seller_ids)
     notes: list[str] = []
 
     if frame.empty:
@@ -266,16 +304,16 @@ def build_sales_series(
     daily = frame["item_value"].fillna(0.0) + frame["imputed_value"].fillna(0.0)
     daily_orders = frame["orders"].fillna(0).astype(int)
 
-    if states or categories:
+    if states or categories or seller_ids:
         canonical = _cached_sales_series(
-            str(database_path), os.path.getmtime(database_path), (), ()
+            str(database_path), os.path.getmtime(database_path), (), (), ()
         )
         index = pd.date_range(canonical["kept_start"], canonical["data_end"], freq="D")
         series = daily.reindex(index, fill_value=0.0)
         orders = daily_orders.reindex(series.index, fill_value=0).astype(int)
         notes.append(
-            "GMV by purchase date: item price for the selected states and "
-            "categories, all order statuses; payment-only orders are excluded "
+            "GMV by purchase date: item price for the selected states, categories "
+            "and sellers, all order statuses; payment-only orders are excluded "
             "when a category filter is active."
         )
         return {
@@ -358,6 +396,7 @@ def status_layers(
     end: date,
     states: list[str],
     categories: list[str],
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Daily order value per status layer, on the same range and filters.
 
@@ -365,23 +404,32 @@ def status_layers(
     Without a category filter, orders without item rows fall back to their
     payment value; otherwise the unavailable and part of the canceled layers
     would be flat zero. With a category filter the join is item-level, so the
-    stack sums to the same basis as the filtered GMV line.
+    stack sums to the same basis as the filtered GMV line. A seller filter
+    drops orders whose items all come from excluded sellers but keeps orders
+    with no item rows, which have no seller.
     """
     state_clause, state_params = _state_clause(tuple(states))
-    if categories:
-        items_sql = _category_items_sql(tuple(categories))
-        item_join = "JOIN"
-        value_sql = "SUM(i.item_value)"
-        category_params = list(categories)
+    seller_filter = bool(seller_ids)
+    if categories or seller_filter:
+        items_sql = _category_items_sql(tuple(categories), seller_filter)
     else:
         items_sql = """
             SELECT order_id, SUM(CAST(price AS REAL)) AS item_value
             FROM Raw_order_item
             GROUP BY order_id
         """
-        item_join = "LEFT JOIN"
-        value_sql = "SUM(COALESCE(i.item_value, p.paid, 0))"
-        category_params = []
+    item_join = "JOIN" if categories else "LEFT JOIN"
+    value_sql = (
+        "SUM(i.item_value)"
+        if categories
+        else "SUM(COALESCE(i.item_value, p.paid, 0))"
+    )
+    seller_clause = ""
+    if seller_filter and not categories:
+        seller_clause = (
+            " AND (i.order_id IS NOT NULL OR o.order_id NOT IN "
+            "(SELECT order_id FROM has_items))"
+        )
 
     window_start = end - timedelta(days=PROCESSING_WINDOW - 1)
     query = f"""
@@ -390,7 +438,8 @@ def status_layers(
             SELECT order_id, SUM(CAST(payment_value AS REAL)) AS paid
             FROM Raw_payments
             GROUP BY order_id
-        )
+        ),
+        has_items AS (SELECT DISTINCT order_id FROM Raw_order_item)
         SELECT
             date(o.order_purchase_timestamp) AS day,
             CASE
@@ -407,19 +456,28 @@ def status_layers(
         {item_join} items i ON i.order_id = o.order_id
         LEFT JOIN pay p ON p.order_id = o.order_id
         WHERE o.order_purchase_timestamp >= ?
-          AND o.order_purchase_timestamp < ?{state_clause}
+          AND o.order_purchase_timestamp < ?{state_clause}{seller_clause}
         GROUP BY 1, 2
     """
     # Timestamps are text, so the bounds compare as strings. Parameter order is
     # textual: the items CTE, then the CASE, then the WHERE clause.
     params = [
-        *category_params,
+        *categories,
         str(window_start),
         f"{start} 00:00:00",
         f"{end + timedelta(days=1)} 00:00:00",
         *state_params,
     ]
     with sqlite3.connect(database_path) as connection:
+        if seller_filter:
+            connection.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS allowed_sellers "
+                "(seller_id TEXT PRIMARY KEY)"
+            )
+            connection.executemany(
+                "INSERT OR IGNORE INTO allowed_sellers (seller_id) VALUES (?)",
+                [(seller,) for seller in seller_ids],
+            )
         frame = pd.read_sql_query(query, connection, params=params)
 
     index = pd.date_range(start, end, freq="D")
@@ -453,9 +511,12 @@ def _cached_status_layers(
     end: date,
     states: tuple[str, ...],
     categories: tuple[str, ...],
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Cache by file mtime and filters; the forecast reruns on every widget."""
-    return status_layers(path, start, end, list(states), list(categories))
+    return status_layers(
+        path, start, end, list(states), list(categories), seller_ids
+    )
 
 
 @lru_cache(maxsize=8)
@@ -464,9 +525,10 @@ def _cached_sales_series(
     modified: float,
     states: tuple[str, ...],
     categories: tuple[str, ...],
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Cache by file mtime and scope; filtered series are reused on reruns."""
-    return build_sales_series(path, states, categories)
+    return build_sales_series(path, states, categories, seller_ids)
 
 
 # --------------------------------------------------------------------------------------
@@ -959,16 +1021,22 @@ def forecast_all(
     database_path: str | Path,
     states: tuple[str, ...] = (),
     categories: tuple[str, ...] = (),
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Forecast one dashboard scope, cached by database mtime and filters.
 
-    The scope is the filter bar's states and categories. The date picker is not
-    part of it: the chart slider is the only time control, and every call
-    forecasts the full history plus the next HORIZON days.
+    The scope is the filter bar's states and categories plus the optional seller
+    allowlist from the rating scenario. The date picker is not part of it: the
+    chart slider is the only time control, and every call forecasts the full
+    history plus the next HORIZON days.
     """
     path = str(database_path)
     return _cached_forecast_all(
-        path, round(os.path.getmtime(path), 3), tuple(states), tuple(categories)
+        path,
+        round(os.path.getmtime(path), 3),
+        tuple(states),
+        tuple(categories),
+        tuple(seller_ids),
     )
 
 
@@ -978,15 +1046,17 @@ def _cached_forecast_all(
     modified: float,
     states: tuple[str, ...],
     categories: tuple[str, ...],
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """One completed forecast per scope; the models refit on any filter change."""
-    return _forecast_scope(path, states, categories)
+    return _forecast_scope(path, states, categories, seller_ids)
 
 
 def _forecast_scope(
     path: str,
     states: tuple[str, ...],
     categories: tuple[str, ...],
+    seller_ids: tuple[str, ...] = (),
 ) -> dict:
     """Build the GMV series, backtest the models and return ranked forecasts.
 
@@ -996,7 +1066,7 @@ def _forecast_scope(
     handful of orders.
     """
     modified = os.path.getmtime(path)
-    series = _cached_sales_series(path, modified, states, categories)
+    series = _cached_sales_series(path, modified, states, categories, seller_ids)
     notes = list(series["notes"])
     output = {
         "history": series,
@@ -1007,7 +1077,11 @@ def _forecast_scope(
         "winner": None,
         "default_model": None,
         "scope": scope_summary(series),
-        "filters": {"states": list(states), "categories": list(categories)},
+        "filters": {
+            "states": list(states),
+            "categories": list(categories),
+            "sellers": len(seller_ids),
+        },
         "ensemble_members": [],
         "baseline_wape": None,
         "notes": notes,
@@ -1024,6 +1098,7 @@ def _forecast_scope(
                 series["data_end"],
                 states,
                 categories,
+                seller_ids,
             )
         except Exception as error:  # a filter or schema the raw tables cannot answer
             notes.append(f"order status layers unavailable: {type(error).__name__}: {error}")
@@ -1089,7 +1164,7 @@ def _forecast_scope(
         forecasts[name] = build_forecast_entry(point, future, predicted, actual)
 
     challenger_rows: list[dict] = []
-    if states or categories:
+    if states or categories or seller_ids:
         notes.append(TIMESFM_FILTERED_NOTE)
     else:
         artifact, reason = load_timesfm_artifact(path, series, history, split["horizon"])

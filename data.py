@@ -230,15 +230,31 @@ def options(df: pd.DataFrame) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------
 
 
-def default_periods(maximum_date: date) -> tuple[tuple[date, date], tuple[date, date]]:
-    """Last six calendar months, compared with the equal-length window before them."""
-    last_month = pd.Timestamp(maximum_date).to_period("M")
-    sales_start = (last_month - 5).start_time.date()
-    sales_end = maximum_date
-    period_days = (sales_end - sales_start).days + 1
-    comparison_end = sales_start - timedelta(days=1)
-    comparison_start = comparison_end - timedelta(days=period_days - 1)
-    return (sales_start, sales_end), (comparison_start, comparison_end)
+def month_end(month: date) -> date:
+    """Last day of the calendar month that starts on `month`."""
+    return (pd.Timestamp(month) + pd.offsets.MonthEnd(0)).date()
+
+
+def complete_months(df: pd.DataFrame) -> list[date]:
+    """First day of every calendar month fully covered by the extract."""
+    if df.empty:
+        return []
+    minimum = df["purchase_date"].min().date()
+    maximum = df["purchase_date"].max().date()
+    months: list[date] = []
+    for period in pd.period_range(minimum, maximum, freq="M"):
+        if period.start_time.date() >= minimum and period.end_time.date() <= maximum:
+            months.append(period.start_time.date())
+    return months
+
+
+def default_periods(months: list[date], count: int = 6) -> tuple[date, date]:
+    """Last `count` complete months; falls back to everything available."""
+    if not months:
+        today = date.today()
+        return today, today
+    start = months[-count] if len(months) >= count else months[0]
+    return start, month_end(months[-1])
 
 
 def year_over_year_available(
@@ -257,7 +273,6 @@ def comparison_modes(
     modes = [PREVIOUS_PERIOD]
     if year_over_year_available(start, end, minimum_date, maximum_date):
         modes.append(YEAR_OVER_YEAR)
-    modes.append(CUSTOM)
     return modes
 
 
@@ -305,8 +320,6 @@ def select_windows(
     sales_start: date,
     sales_end: date,
     comparison_mode: str,
-    custom_start: date,
-    custom_end: date,
     minimum_date: date,
     maximum_date: date,
     states: list[str],
@@ -316,22 +329,24 @@ def select_windows(
 
     Both windows go through select_window, so they can never drift apart.
     Returns sales rows, comparison rows and the resolved comparison dates.
+    Previous period is the same number of complete months immediately before;
+    year over year is the same months one year earlier.
     """
     sales = select_window(df, sales_start, sales_end, states, categories)
 
-    if comparison_mode == CUSTOM:
-        comparison_start, comparison_end = custom_start, custom_end
-        if comparison_start > comparison_end:
-            comparison_start, comparison_end = comparison_end, comparison_start
-    elif comparison_mode == YEAR_OVER_YEAR and year_over_year_available(
+    if comparison_mode == YEAR_OVER_YEAR and year_over_year_available(
         sales_start, sales_end, minimum_date, maximum_date
     ):
         comparison_start = (pd.Timestamp(sales_start) - pd.DateOffset(years=1)).date()
         comparison_end = (pd.Timestamp(sales_end) - pd.DateOffset(years=1)).date()
     else:
-        period_days = (sales_end - sales_start).days + 1
+        months = (sales_end.year - sales_start.year) * 12 + (
+            sales_end.month - sales_start.month
+        ) + 1
         comparison_end = sales_start - timedelta(days=1)
-        comparison_start = comparison_end - timedelta(days=period_days - 1)
+        comparison_start = (
+            pd.Timestamp(sales_start) - pd.DateOffset(months=months)
+        ).date()
 
     comparison = select_window(df, comparison_start, comparison_end, states, categories)
     return sales, comparison, comparison_start, comparison_end
@@ -878,6 +893,130 @@ def seller_overall(df: pd.DataFrame) -> dict[str, float]:
     }
 
 
+def seller_split(
+    items: pd.DataFrame, min_stars: int
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """Seller IDs kept and excluded by a whole-star rating floor.
+
+    Sellers with fewer than MIN_VOLUME rated orders are unclassified and stay
+    in, so one bad review cannot condemn a new seller.
+    """
+    if not min_stars:
+        return None, ()
+    quality = seller_base(items)
+    classified = quality["rated_orders"] >= MIN_VOLUME
+    excluded = quality.loc[
+        classified & (quality["avg_rating"] < min_stars), "seller_id"
+    ]
+    allowed = quality.loc[~quality["seller_id"].isin(excluded), "seller_id"]
+    return tuple(sorted(allowed)), tuple(sorted(excluded))
+
+
+BAND_LABELS = ("5.0", "4.0–4.9", "3.0–3.9", "below 3.0", "unrated")
+
+
+def seller_rating_bands(items: pd.DataFrame, sales: pd.DataFrame) -> dict:
+    """Share of the window GMV by the seller's all-time rating band."""
+    quality = seller_base(items)
+
+    def band(row: pd.Series) -> str:
+        if row["rated_orders"] < MIN_VOLUME or pd.isna(row["avg_rating"]):
+            return "unrated"
+        if row["avg_rating"] >= 5.0:
+            return "5.0"
+        if row["avg_rating"] >= 4.0:
+            return "4.0–4.9"
+        if row["avg_rating"] >= 3.0:
+            return "3.0–3.9"
+        return "below 3.0"
+
+    quality["band"] = quality.apply(band, axis=1)
+    revenue = (
+        sales.dropna(subset=["seller_id"])
+        .groupby("seller_id")["price"]
+        .sum()
+        .reset_index()
+        .merge(quality[["seller_id", "band"]], on="seller_id", how="left")
+    )
+    revenue["band"] = revenue["band"].fillna("unrated")
+    total = float(revenue["price"].sum())
+    bands = []
+    for label in BAND_LABELS:
+        gmv = float(revenue.loc[revenue["band"] == label, "price"].sum())
+        bands.append(
+            {"label": label, "gmv": gmv, "share": gmv / total if total else 0.0}
+        )
+    return {"bands": bands, "total": total}
+
+
+def scenario_focus(
+    items: pd.DataFrame,
+    allowed: tuple[str, ...],
+    excluded: tuple[str, ...],
+    sales_start: date,
+    sales_end: date,
+    comparison_mode: str,
+    minimum_date: date,
+    maximum_date: date,
+    states: list[str],
+    categories: list[str],
+) -> dict:
+    """Where the excluded sellers' sales sit, and whether the good ones grow there."""
+    allowed_items = items[items["seller_id"].isin(allowed)]
+    allowed_sales, allowed_previous, _, _ = select_windows(
+        allowed_items,
+        sales_start,
+        sales_end,
+        comparison_mode,
+        minimum_date,
+        maximum_date,
+        states,
+        categories,
+    )
+    excluded_items = items[items["seller_id"].isin(excluded)]
+    excluded_sales = select_window(
+        excluded_items, sales_start, sales_end, states, categories
+    )
+
+    category_gap = (
+        excluded_sales.groupby("product_category_english")["price"]
+        .sum()
+        .sort_values(ascending=False)
+        .head(5)
+    )
+    category_perf = category_performance(allowed_sales, allowed_previous).set_index(
+        "product_category_english"
+    )
+    category_rows = [
+        {
+            "name": category,
+            "gmv": float(gmv),
+            "growth": category_perf["pop"].get(category) if category in category_perf.index else None,
+        }
+        for category, gmv in category_gap.items()
+    ]
+
+    state_gap = (
+        excluded_sales.groupby("customer_state")["price"]
+        .sum()
+        .sort_values(ascending=False)
+        .head(5)
+    )
+    state_perf = location_performance(allowed_sales, allowed_previous, "States").set_index(
+        "state"
+    )
+    state_rows = [
+        {
+            "name": state,
+            "gmv": float(gmv),
+            "growth": state_perf["pop"].get(state) if state in state_perf.index else None,
+        }
+        for state, gmv in state_gap.items()
+    ]
+
+    return {"categories": category_rows, "states": state_rows}
+
+
 def seller_table(
     sellers: pd.DataFrame, mode: str = "Top by revenue"
 ) -> pd.DataFrame:
@@ -907,8 +1046,6 @@ def build_dashboard(
     sales_start: date,
     sales_end: date,
     comparison_mode: str,
-    custom_start: date,
-    custom_end: date,
     minimum_date: date,
     maximum_date: date,
     states: list[str],
@@ -923,8 +1060,6 @@ def build_dashboard(
         sales_start,
         sales_end,
         comparison_mode,
-        custom_start,
-        custom_end,
         minimum_date,
         maximum_date,
         states,
@@ -985,6 +1120,7 @@ def build_dashboard(
     # 6. Sellers.
     sellers = seller_performance(sales, previous)
     seller_totals = seller_overall(sales)
+    seller_bands = seller_rating_bands(df, sales)
 
     return {
         "sales_start": sales_start,
@@ -1006,5 +1142,6 @@ def build_dashboard(
         "maps": maps,
         "sellers": sellers,
         "seller_overall": seller_totals,
+        "seller_bands": seller_bands,
         "min_volume": MIN_VOLUME,
     }

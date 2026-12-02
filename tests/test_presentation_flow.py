@@ -1,0 +1,110 @@
+"""Tests for the presentation flow: month periods, seller scenario, bands."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import data
+import data_forecast
+
+ROOT = Path(__file__).resolve().parents[1]
+DATABASE = ROOT / "Queries.sqlite"
+needs_database = pytest.mark.skipif(
+    not DATABASE.exists(), reason="Queries.sqlite is not available"
+)
+
+
+@needs_database
+def test_complete_months_exclude_the_partial_tail() -> None:
+    items = data.build(DATABASE)
+    months = data.complete_months(items)
+    assert months[0] == date(2016, 10, 1)
+    assert months[-1] == date(2018, 7, 1)
+    start, end = data.default_periods(months)
+    assert start == date(2018, 2, 1)
+    assert end == date(2018, 7, 31)
+    assert data.month_end(date(2018, 2, 1)) == date(2018, 2, 28)
+
+
+@needs_database
+def test_previous_period_uses_whole_months() -> None:
+    items = data.build(DATABASE)
+    minimum = items["purchase_date"].min().date()
+    maximum = items["purchase_date"].max().date()
+    _, _, comparison_start, comparison_end = data.select_windows(
+        items,
+        date(2018, 2, 1),
+        date(2018, 7, 31),
+        data.PREVIOUS_PERIOD,
+        minimum,
+        maximum,
+        [],
+        [],
+    )
+    assert comparison_start == date(2017, 8, 1)
+    assert comparison_end == date(2018, 1, 31)
+
+
+@needs_database
+def test_seller_split_is_consistent() -> None:
+    items = data.build(DATABASE)
+    allowed, excluded = data.seller_split(items, 4)
+    assert allowed is not None
+    assert not set(allowed) & set(excluded)
+    quality = data.seller_base(items)
+    excluded_rows = quality[quality["seller_id"].isin(excluded)]
+    assert (excluded_rows["rated_orders"] >= data.MIN_VOLUME).all()
+    assert (excluded_rows["avg_rating"] < 4).all()
+    # Every seller is either kept or excluded.
+    assert len(allowed) + len(excluded) == len(quality)
+
+
+@needs_database
+def test_filtered_forecast_is_below_all_sellers() -> None:
+    items = data.build(DATABASE)
+    allowed, _ = data.seller_split(items, 4)
+    all_result = data_forecast.forecast_all(DATABASE)
+    filtered = data_forecast.forecast_all(DATABASE, seller_ids=allowed)
+    assert filtered["scope"]["quality"] == "solid"
+    assert filtered["forecast"] is not None
+    assert filtered["forecast"]["september_total"] < all_result["forecast"]["september_total"]
+    assert not any(row["model"].startswith("timesfm") for row in filtered["scores"])
+
+
+@needs_database
+def test_rating_bands_sum_to_the_window() -> None:
+    items = data.build(DATABASE)
+    window = data.select_window(
+        items, date(2018, 2, 1), date(2018, 7, 31), [], []
+    )
+    bands = data.seller_rating_bands(items, window)
+    assert np.isclose(sum(band["share"] for band in bands["bands"]), 1.0)
+    assert all(band["gmv"] >= 0 for band in bands["bands"])
+
+
+@needs_database
+def test_scenario_focus_returns_ranked_rows() -> None:
+    items = data.build(DATABASE)
+    minimum = items["purchase_date"].min().date()
+    maximum = items["purchase_date"].max().date()
+    allowed, excluded = data.seller_split(items, 4)
+    focus = data.scenario_focus(
+        items,
+        allowed,
+        excluded,
+        date(2018, 2, 1),
+        date(2018, 7, 31),
+        data.PREVIOUS_PERIOD,
+        minimum,
+        maximum,
+        [],
+        [],
+    )
+    assert focus["categories"]
+    assert focus["states"]
+    assert focus["categories"][0]["gmv"] >= focus["categories"][-1]["gmv"]
+    assert focus["states"][0]["gmv"] >= focus["states"][-1]["gmv"]

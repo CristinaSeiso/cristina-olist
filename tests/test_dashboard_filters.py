@@ -30,8 +30,6 @@ def test_map_and_locations_follow_the_state_filter() -> None:
         start,
         end,
         data.PREVIOUS_PERIOD,
-        start,
-        end,
         minimum,
         maximum,
         ["SP"],

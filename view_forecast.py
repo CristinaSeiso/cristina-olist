@@ -6,6 +6,7 @@ data_forecast.forecast_all and draws it. No loading, no aggregation.
 
 from __future__ import annotations
 
+import html
 import math
 
 import streamlit as st
@@ -334,17 +335,40 @@ def _render_history_only(
         )
 
 
+def _render_gap_card(scenario: dict, requested: dict) -> None:
+    all_total = scenario.get("all_total")
+    scoped_total = scenario.get("scoped_total")
+    gap = scenario.get("gap")
+    share = scenario.get("gap_share")
+    gap_text = "n/a" if gap is None else _money(gap)
+    share_text = "" if share is None else f" · {share * 100:.1f}%"
+    st.html(
+        f"""
+        <div class="gap-card">
+          <div class="gap-head">September 2018 GMV · {html.escape(_scope_label(requested))}</div>
+          <div class="gap-row">
+            <div><span>All sellers</span><b>{_money(all_total) if all_total is not None else "n/a"}</b></div>
+            <div><span>Rated {scenario["cut"]}+</span><b>{_money(scoped_total) if scoped_total is not None else "n/a"}</b></div>
+            <div><span>Gap</span><b class="bad">{gap_text}{share_text}</b></div>
+          </div>
+        </div>
+        """
+    )
+
+
 def render_forecast(
     result: dict,
     requested: dict | None = None,
     fallback: bool = False,
+    scenario: dict | None = None,
     on_fallback=None,
     on_clear_fallback=None,
 ) -> None:
-    """Draw the forecast result: title, method picker, scores, chart and notes.
+    """Draw the forecast result: scenario, method picker, chart and details.
 
     `requested` is the filter bar selection, `fallback` says the result shown is
-    the unfiltered one because that selection is too thin to forecast.
+    the unfiltered one because that selection is too thin to forecast, and
+    `scenario` carries the all-seller vs rating-cut gap.
     """
     history = result["history"]
     statuses = result.get("statuses")
@@ -389,6 +413,11 @@ def render_forecast(
     else:
         end = history["data_end"]
         st.caption(f"Actuals to {end:%d %b %Y}" if end else "Actuals to n/a")
+
+    if scenario is not None:
+        _render_gap_card(scenario, requested)
+    elif not fallback:
+        st.caption("Choose a seller rating scenario above to see the gap.")
 
     ensemble_key = "ensemble" if "ensemble" in result["forecasts"] else None
     timesfm_rows = [
@@ -499,3 +528,56 @@ def render_forecast(
                 "MAE": st.column_config.TextColumn("MAE"),
             },
         )
+
+
+def _focus_growth(value: float | None) -> str:
+    if value is None or not math.isfinite(value):
+        return '<span class="chip flat">n/a</span>'
+    if value > 0:
+        return f'<span class="chip up">▲ {abs(value):.1f}%</span>'
+    if value < 0:
+        return f'<span class="chip down">▼ {abs(value):.1f}%</span>'
+    return '<span class="chip flat">0.0%</span>'
+
+
+def _focus_column(
+    title: str, entity: str, rows: list[dict], label
+) -> str:
+    if not rows:
+        body = (
+            '<div class="focus-row"><div class="focus-name">'
+            "No excluded revenue in this scope.</div></div>"
+        )
+    else:
+        body = "".join(
+            f'<div class="focus-row">'
+            f'<div class="focus-name" title="{html.escape(label(row["name"]))}">'
+            f'{html.escape(label(row["name"]))}</div>'
+            f'<div class="focus-gmv">{_money(row["gmv"])}</div>'
+            f'<div class="focus-growth">{_focus_growth(row["growth"])}</div>'
+            f"</div>"
+            for row in rows
+        )
+    return (
+        f'<div class="focus-col"><div class="focus-title">{title}</div>'
+        f'<div class="focus-head"><span>{entity}</span><span>Excluded GMV</span>'
+        "<span>Good-seller growth</span></div>"
+        f"{body}</div>"
+    )
+
+
+def render_focus(scenario: dict | None) -> None:
+    """Where the excluded sellers' sales sit, with the good-seller growth."""
+    if scenario is None:
+        st.caption("Pick a seller rating in the forecast to see where to act.")
+        return
+    categories = _focus_column(
+        "Categories",
+        "Category",
+        scenario.get("categories") or [],
+        lambda name: name.replace("_", " ").title(),
+    )
+    states = _focus_column(
+        "Regions", "Region", scenario.get("states") or [], lambda name: name
+    )
+    st.html(f'<div class="focus-grid">{categories}{states}</div>')

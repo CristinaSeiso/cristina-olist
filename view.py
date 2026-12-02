@@ -485,6 +485,65 @@ CSS = """.stApp {
         text-transform: uppercase; color: #9AA2BD;
     }
     /* ---------- seller table ---------- */
+    .band-title {
+        margin: 12px 0 0; font-size: 9.5px; letter-spacing: 0.1em;
+        text-transform: uppercase; color: #9AA2BD;
+    }
+    .band-strip {
+        display: flex; height: 10px; border-radius: 999px; overflow: hidden;
+        margin: 7px 0 8px; background: #F1F3F8;
+    }
+    .band-seg { height: 100%; }
+    .band-legend {
+        display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 10.5px;
+        color: #6B7392; margin-bottom: 8px;
+    }
+    .band-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .band-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+    /* ---------- forecast gap and focus ---------- */
+    .gap-card {
+        margin: 10px 0 4px; padding: 14px 16px; border-radius: 16px;
+        background: #F8F7FF; border: 1px solid #ECE7FF;
+    }
+    .gap-head {
+        font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase;
+        color: #8A91AA; margin-bottom: 8px;
+    }
+    .gap-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .gap-row span { display: block; font-size: 10.5px; color: #8A91AA; }
+    .gap-row b {
+        display: block; margin-top: 3px; font-family: 'Plus Jakarta Sans', sans-serif;
+        font-size: 18px; font-weight: 800; color: #171C33;
+        font-variant-numeric: tabular-nums;
+    }
+    .gap-row b.bad { color: #D6455D; }
+    .focus-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .focus-col {
+        background: #FFFFFF; border: 1px solid #E6E9F4; border-radius: 18px;
+        padding: 16px 18px;
+    }
+    .focus-title { font-size: 13px; font-weight: 700; color: #171C33; margin-bottom: 10px; }
+    .focus-head, .focus-row {
+        display: grid; grid-template-columns: minmax(0, 1.6fr) 0.9fr 0.8fr;
+        gap: 8px; align-items: center;
+    }
+    .focus-head {
+        padding-bottom: 6px; border-bottom: 1px solid #EEF0F7;
+        font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+        color: #9AA2BD;
+    }
+    .focus-head span:not(:first-child) { text-align: right; }
+    .focus-row { padding: 8px 0; border-bottom: 1px solid #F1F3F8; }
+    .focus-row:last-child { border-bottom: none; }
+    .focus-name {
+        font-size: 12px; font-weight: 600; color: #232A45;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .focus-gmv {
+        font-size: 11.5px; text-align: right; color: #171C33;
+        font-variant-numeric: tabular-nums;
+    }
+    .focus-growth { text-align: right; margin-left: auto; }
     .seller-table { display: flex; flex-direction: column; margin-top: 6px; }
     .seller-head, .seller-row {
         display: grid;
@@ -663,12 +722,6 @@ def render_kpis(bundle: dict) -> None:
     )
     st.markdown(f'<div class="kpi-grid">{kpi_grid_html}</div>', unsafe_allow_html=True)
 
-    if bundle["length_mismatch"]:
-        st.caption(
-            f"The sales window is {day_count(bundle['period_days'])} and the comparison window is "
-            f"{day_count(bundle['comparison_days'])}. Totals and growth compare the two as they are, "
-            "without adjusting for length."
-        )
     if not bundle["has_comparison"]:
         st.warning(
             "The comparison period has no delivered orders, so growth and deltas cannot be calculated."
@@ -1026,6 +1079,38 @@ def render_map(
 # --------------------------------------------------------------------------------------
 # Sellers
 # --------------------------------------------------------------------------------------
+
+
+BAND_COLORS = {
+    "5.0": "#0E9F6E",
+    "4.0–4.9": "#5B3FD1",
+    "3.0–3.9": "#E0A03C",
+    "below 3.0": "#D6455D",
+    "unrated": "#94A3B8",
+}
+
+
+def render_seller_bands(bands: dict) -> None:
+    """Stacked strip of window GMV by the seller's all-time rating band."""
+    rows = bands.get("bands") or []
+    if not rows or sum(row["share"] for row in rows) <= 0:
+        return
+    segments = "".join(
+        f'<span class="band-seg" style="width:{row["share"] * 100:.2f}%;'
+        f'background:{BAND_COLORS[row["label"]]}"></span>'
+        for row in rows
+        if row["share"] > 0
+    )
+    legend = "".join(
+        f'<span><i class="band-dot" style="background:{BAND_COLORS[row["label"]]}"></i>'
+        f'{row["label"]} {row["share"] * 100:.1f}%</span>'
+        for row in rows
+    )
+    st.html(
+        '<p class="band-title">GMV by all-time seller rating</p>'
+        f'<div class="band-strip">{segments}</div>'
+        f'<div class="band-legend">{legend}</div>'
+    )
 
 
 def render_seller_summary(overall: dict) -> None:
