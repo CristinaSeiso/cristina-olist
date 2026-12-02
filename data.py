@@ -40,6 +40,10 @@ RANKING_MODES = (
     "Bottom 5 by sales decrease",
 )
 SELLER_MODES = ("Top by revenue", "Best rating", "Worst rating")
+CATEGORY_SOURCES = ("Manual", "Percentile")
+PERCENTILE_SOURCE = "Percentile"
+PERCENTILE_METRICS = ("Sales", "Growth")
+PERCENTILE_DEFAULT_RANGE = (0.90, 1.00)
 
 # Named formulas.
 SALES = "sum of item price, freight excluded"
@@ -484,28 +488,6 @@ def chart_frame(
     return pd.DataFrame(rows), granularity
 
 
-def monthly_table(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
-    """Calendar-month totals for the detail table."""
-    month_index = pd.period_range(
-        pd.Timestamp(start).to_period("M"),
-        pd.Timestamp(end).to_period("M"),
-        freq="M",
-    ).to_timestamp()
-
-    monthly = df.groupby("purchase_month").agg(
-        gmv=("price", "sum"),
-        orders=("order_id", "nunique"),
-        customers=("customer_unique_id", "nunique"),
-    )
-    monthly = monthly.reindex(month_index, fill_value=0)
-
-    # AOV = GMV / orders for each month.
-    monthly["aov"] = monthly["gmv"] / monthly["orders"].where(monthly["orders"] > 0)
-    monthly[["orders", "customers"]] = monthly[["orders", "customers"]].astype(int)
-    monthly.index.name = "month"
-    return monthly.reset_index()
-
-
 def product_performance(sales: pd.DataFrame, previous: pd.DataFrame) -> pd.DataFrame:
     """One row per product with current sales, comparison sales and rating.
 
@@ -640,22 +622,56 @@ def category_performance(sales: pd.DataFrame, previous: pd.DataFrame) -> pd.Data
     return _add_sales_comparison(current, previous_sales, keys)
 
 
-def state_summary(df: pd.DataFrame) -> pd.DataFrame:
-    """Revenue, orders, customers and AOV by customer state."""
-    states = (
-        df.groupby("customer_state")
-        .agg(
-            Revenue=("price", "sum"),
-            Orders=("order_id", "nunique"),
-            Customers=("customer_unique_id", "nunique"),
-        )
-        .reset_index()
-        .rename(columns={"customer_state": "state"})
-    )
+def percentile_eligible(
+    performance: pd.DataFrame, metric: str
+) -> tuple[pd.DataFrame, str]:
+    """Rows and value column a percentile ranking can use.
 
-    # AOV = revenue / orders.
-    states["aov"] = states["Revenue"] / states["Orders"].where(states["Orders"] > 0)
-    return states.sort_values("Revenue", ascending=False).reset_index(drop=True)
+    Growth needs the same floor as the ranking tables: at least MIN_VOLUME
+    orders in the period and a nonzero comparison window, so a single order
+    cannot win on a large percentage. Sales ranks every category sold.
+    """
+    if metric == "Growth":
+        frame = performance[
+            (performance["current_orders"] >= MIN_VOLUME)
+            & (performance["previous_sales"] > 0)
+        ].copy()
+        column = "pop"
+    else:
+        frame = performance.copy()
+        column = "current_sales"
+    frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    frame = frame[frame[column].notna()].copy()
+    return frame, column
+
+
+def percentile_categories(
+    performance: pd.DataFrame,
+    metric: str,
+    low: float,
+    high: float,
+) -> pd.DataFrame:
+    """Categories whose rank percentile falls inside [low, high].
+
+    Percentile 1.0 is the highest value, so 0.90 to 1.00 keeps the top decile.
+    Ties share the highest rank among equals, so a group tied at the cutoff is
+    kept together instead of being split alphabetically.
+    """
+    if low > high:
+        low, high = high, low
+    frame, column = percentile_eligible(performance, metric)
+    if frame.empty:
+        frame["percentile"] = pd.Series(dtype=float)
+        return frame
+
+    frame = frame.sort_values(
+        [column, "product_category_english"], ascending=[False, True]
+    ).reset_index(drop=True)
+    frame["percentile"] = frame[column].rank(method="max", pct=True)
+    chosen = frame[
+        (frame["percentile"] >= low) & (frame["percentile"] <= high)
+    ]
+    return chosen.reset_index(drop=True)
 
 
 def location_performance(
@@ -771,6 +787,7 @@ def seller_base(df: pd.DataFrame) -> pd.DataFrame:
 
     # One row per seller/order, so a multi-item order counts once.
     orders = line_items.drop_duplicates(subset=["seller_id", "order_id"]).copy()
+    orders["is_late"] = orders["delay_days"] > 0
 
     metrics = orders.groupby("seller_id").agg(
         orders=("order_id", "nunique"),
@@ -779,9 +796,14 @@ def seller_base(df: pd.DataFrame) -> pd.DataFrame:
         avg_delivery_days=("delivery_days", "mean"),
         delivered_orders=("delivery_days", "count"),
         avg_delay_days=("delay_days", "mean"),
+        delay_orders=("delay_days", "count"),
+        late_orders=("is_late", "sum"),
     )
 
     sellers = pd.concat([revenue, metrics], axis=1).reset_index()
+    sellers["late_share"] = sellers["late_orders"] / sellers["delay_orders"].where(
+        sellers["delay_orders"] > 0
+    )
 
     # Share = seller revenue / total revenue in the current sales window.
     total_revenue = float(df["price"].sum())
@@ -791,15 +813,66 @@ def seller_base(df: pd.DataFrame) -> pd.DataFrame:
     return sellers
 
 
+def seller_performance(sales: pd.DataFrame, previous: pd.DataFrame) -> pd.DataFrame:
+    """Seller metrics, their top category and revenue change.
+
+    Top category is the one that gives the seller the most revenue in the
+    current window. Change compares revenue with the comparison window.
+    """
+    sellers = seller_base(sales)
+
+    line_items = sales.dropna(subset=["seller_id"])
+    focused = (
+        line_items.groupby(["seller_id", "product_category_english"])["price"]
+        .sum()
+        .reset_index()
+        .sort_values(
+            ["seller_id", "price", "product_category_english"],
+            ascending=[True, False, True],
+        )
+        .drop_duplicates("seller_id")
+    )
+    sellers = sellers.merge(
+        focused[["seller_id", "product_category_english"]],
+        on="seller_id",
+        how="left",
+    )
+
+    if previous.empty:
+        sellers["previous_revenue"] = 0.0
+        sellers["change"] = None
+        return sellers
+
+    previous_revenue = (
+        previous.dropna(subset=["seller_id"])
+        .groupby("seller_id")["price"]
+        .sum()
+        .rename("previous_revenue")
+        .reset_index()
+    )
+    sellers = sellers.merge(previous_revenue, on="seller_id", how="left")
+    sellers["previous_revenue"] = sellers["previous_revenue"].fillna(0.0)
+    sellers["change"] = [
+        pct_change(current, prior)
+        for current, prior in zip(sellers["revenue"], sellers["previous_revenue"])
+    ]
+    return sellers
+
+
 def seller_overall(df: pd.DataFrame) -> dict[str, float]:
     """Dashboard totals for the seller card, counted once per order."""
     orders = df.drop_duplicates(subset=["order_id"]).copy()
+    delays = orders["delay_days"].dropna()
+    late_orders = int((delays > 0).sum())
     return {
         "avg_rating": orders["review_score"].mean(),
         "rated_orders": int(orders["review_score"].count()),
         "avg_delivery_days": orders["delivery_days"].mean(),
         "delivered_orders": int(orders["delivery_days"].count()),
         "avg_delay_days": orders["delay_days"].mean(),
+        "delay_orders": int(len(delays)),
+        "late_orders": late_orders,
+        "late_share": float(late_orders / len(delays)) if len(delays) else None,
         "min_orders": MIN_VOLUME,
         "sellers": int(df["seller_id"].nunique()),
     }
@@ -822,49 +895,6 @@ def seller_table(
     return eligible.sort_values(
         ["avg_rating", "revenue"], ascending=[ascending, False]
     ).head(5).copy()
-
-
-# --------------------------------------------------------------------------------------
-# Detail tables
-# --------------------------------------------------------------------------------------
-
-
-def comparison_table(
-    current: dict[str, float],
-    previous: dict[str, float],
-    deltas: dict[str, float | None],
-) -> pd.DataFrame:
-    """Rows for the comparison summary table."""
-    return pd.DataFrame(
-        {
-            "measure": ["Revenue", "Orders", "Customers", "Avg. order value"],
-            "sales": [current["gmv"], current["orders"], current["customers"], current["aov"]],
-            "comparison": [
-                previous["gmv"],
-                previous["orders"],
-                previous["customers"],
-                previous["aov"],
-            ],
-            "change": [deltas["gmv"], deltas["orders"], deltas["customers"], deltas["aov"]],
-        }
-    )
-
-
-def download_frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Line-item export for the download button."""
-    columns = [
-        "order_id",
-        "product_id",
-        "product_category_english",
-        "customer_unique_id",
-        "customer_city",
-        "customer_state",
-        "price",
-        "purchase_date",
-    ]
-    out = df[columns].copy()
-    out["purchase_date"] = out["purchase_date"].dt.strftime("%Y-%m-%d %H:%M:%S")
-    return out
 
 
 # --------------------------------------------------------------------------------------
@@ -923,13 +953,11 @@ def build_dashboard(
         sales, previous, sales_start, sales_end, comparison_start, comparison_end
     )
 
-    # 5. Detail state totals and the bubble map.
-    state_totals = state_summary(sales)
-
-    # The map keeps every region visible, so it does not apply the state filter.
-    # Selected states are used as a highlight in the view instead.
-    map_sales = select_window(df, sales_start, sales_end, [], categories)
-    map_previous = select_window(df, comparison_start, comparison_end, [], categories)
+    # 5. The bubble map.
+    # The map now follows the region filter too, so it shows exactly the same
+    # states as the location table beside it.
+    map_sales = select_window(df, sales_start, sales_end, states, categories)
+    map_previous = select_window(df, comparison_start, comparison_end, states, categories)
     state_points = state_map_points(map_sales, map_previous, centroids)
     city_points, city_fallback, city_capped = city_map_points(
         map_sales, map_previous, city_centroids, centroids
@@ -954,10 +982,9 @@ def build_dashboard(
     product_perf = product_performance(sales, previous)
     product_tables = ranking_tables(product_perf)
 
-    # 6. Sellers and the CSV export.
-    sellers = seller_base(sales)
+    # 6. Sellers.
+    sellers = seller_performance(sales, previous)
     seller_totals = seller_overall(sales)
-    download = download_frame(sales)
 
     return {
         "sales_start": sales_start,
@@ -979,12 +1006,5 @@ def build_dashboard(
         "maps": maps,
         "sellers": sellers,
         "seller_overall": seller_totals,
-        "monthly": monthly_table(sales, sales_start, sales_end),
-        "state_summary": state_totals,
-        "comparison_table": comparison_table(current, previous_summary, deltas),
         "min_volume": MIN_VOLUME,
-        "download": {
-            "data": download.to_csv(index=False).encode("utf-8"),
-            "file_name": f"olist_sales_{sales_start}_{sales_end}.csv",
-        },
     }

@@ -9,6 +9,10 @@ Sep-Nov 2017 annual holdout, then ranks them by recent WAPE. Also reads daily
 order value by status from the raw orders, so canceled and in-flight orders
 can sit next to the forecast.
 
+The dashboard's region and category filters narrow the series; a scope below
+the volume floor keeps its history but gets no forecast, and the date picker is
+never part of the target.
+
 No Streamlit import. Run with: python data_forecast.py
 """
 
@@ -59,6 +63,20 @@ ANNUAL_MEMBERS = ("ridge_annual", "seasonal_profile")
 # Sep-Nov 2017 holdout cannot score them fairly.
 SKIP_ANNUAL_HOLDOUT = {"seasonal_profile", "year_over_year"}
 
+# Forecast scope. The dashboard filter bar narrows the GMV series; these
+# thresholds decide whether the narrowed series can carry a forecast at all.
+# The window is the three backtest folds, so it measures the data the recent
+# WAPE is computed on. Below one order a day the series is mostly zeros.
+SCOPE_WINDOW_DAYS = BACKTEST_FOLDS * HORIZON
+SCOPE_SOLID_ORDERS_PER_DAY = 5.0
+SCOPE_THIN_ORDERS_PER_DAY = 1.0
+SCOPE_SOLID_ZERO_SHARE = 0.10
+SCOPE_THIN_ZERO_SHARE = 0.50
+
+# The annual holdout needs enough selling days to mean anything; a category
+# that barely existed in 2017 would otherwise post a wild percentage.
+ANNUAL_MIN_SELLING_DAYS = 30
+
 
 # --------------------------------------------------------------------------------------
 # Series
@@ -90,28 +108,71 @@ def incomplete_tail(series: pd.Series) -> int:
     return cut
 
 
-def build_sales_series(database_path: str | Path) -> dict:
-    """Daily GMV by purchase date, trimmed for gaps and missing records.
+CATEGORY_ENGLISH_SQL = """
+    CASE
+        WHEN p.product_category_name = 'portateis_cozinha_e_preparadores_de_alimentos'
+            THEN 'portable kitchen appliances and food processors'
+        WHEN p.product_category_name = 'pc_gamer' THEN 'gaming PC'
+        WHEN pc.product_category_name_english IS NULL
+            OR TRIM(pc.product_category_name_english) = '' THEN 'others'
+        ELSE pc.product_category_name_english
+    END
+"""
 
-    Value is the item price of every order, all statuses. Orders that have no
-    item rows at all (canceled and unavailable orders, mostly) would otherwise
-    count as zero, so their payment value is scaled down to item-price level by
-    the measured ratio for their payment size bucket.
+
+def _category_items_sql(categories: tuple[str, ...]) -> str:
+    """Order-item sums for one category selection, or empty for no filter.
+
+    The CASE mirrors the Merged_raw_data_delivered view, so the filter values
+    match the category options the dashboard offers ('others', 'gaming PC',
+    'portable kitchen appliances and food processors').
     """
-    query = """
-        WITH items AS (
+    if not categories:
+        return ""
+    marks = ", ".join("?" * len(categories))
+    return f"""
+        SELECT oi.order_id, SUM(CAST(oi.price AS REAL)) AS item_value
+        FROM Raw_order_item oi
+        LEFT JOIN Raw_products p ON p.product_id = oi.product_id
+        LEFT JOIN Raw_product_category pc
+            ON pc.product_category_name = p.product_category_name
+        WHERE {CATEGORY_ENGLISH_SQL} IN ({marks})
+        GROUP BY oi.order_id
+    """
+
+
+def _daily_totals(
+    database_path: str | Path,
+    states: tuple[str, ...],
+    categories: tuple[str, ...],
+) -> pd.DataFrame:
+    """Daily GMV, imputed GMV and order count for one scope.
+
+    The category filter works on item rows, the same basis the delivered view
+    counts. An order only counts when it has an item in the selection, so
+    payment-only orders lose their imputation instead of being attributed to a
+    category they do not have. State filters go through Raw_customer and keep
+    the payment imputation for canceled and unavailable orders.
+    """
+    state_clause = ""
+    if states:
+        marks = ", ".join("?" * len(states))
+        state_clause = (
+            " AND o.customer_id IN ("
+            f"SELECT customer_id FROM Raw_customer WHERE customer_state IN ({marks}))"
+        )
+
+    if categories:
+        items_sql = _category_items_sql(categories)
+        imputed_sql = "SUM(0.0)"
+        orders_sql = "COUNT(DISTINCT i.order_id)"
+    else:
+        items_sql = """
             SELECT order_id, SUM(CAST(price AS REAL)) AS item_value
             FROM Raw_order_item
             GROUP BY order_id
-        ),
-        pay AS (
-            SELECT order_id, SUM(CAST(payment_value AS REAL)) AS payment_value
-            FROM Raw_payments
-            GROUP BY order_id
-        )
-        SELECT
-            date(o.order_purchase_timestamp) AS day,
-            SUM(COALESCE(i.item_value, 0.0)) AS item_value,
+        """
+        imputed_sql = """
             SUM(
                 CASE
                     WHEN i.order_id IS NULL AND p.payment_value IS NOT NULL THEN
@@ -126,26 +187,75 @@ def build_sales_series(database_path: str | Path) -> dict:
                         END
                     ELSE 0.0
                 END
-            ) AS imputed_value
+            )
+        """
+        orders_sql = (
+            "COUNT(DISTINCT CASE WHEN i.order_id IS NOT NULL "
+            "OR p.payment_value IS NOT NULL THEN o.order_id END)"
+        )
+
+    query = f"""
+        WITH items AS ({items_sql}),
+        pay AS (
+            SELECT order_id, SUM(CAST(payment_value AS REAL)) AS payment_value
+            FROM Raw_payments
+            GROUP BY order_id
+        )
+        SELECT
+            date(o.order_purchase_timestamp) AS day,
+            SUM(COALESCE(i.item_value, 0.0)) AS item_value,
+            {imputed_sql} AS imputed_value,
+            {orders_sql} AS orders
         FROM Raw_orders o
         LEFT JOIN items i ON i.order_id = o.order_id
         LEFT JOIN pay p ON p.order_id = o.order_id
-        WHERE o.order_purchase_timestamp < '2018-08-30 00:00:00'
+        WHERE o.order_purchase_timestamp < '2018-08-30 00:00:00'{state_clause}
         GROUP BY 1
         ORDER BY 1
     """
+    # Category placeholders live in the items CTE, which reads before the
+    # WHERE clause, so their parameters bind first.
+    params = [*categories, *states]
     with sqlite3.connect(database_path) as connection:
-        frame = pd.read_sql_query(query, connection, parse_dates=["day"])
+        return pd.read_sql_query(
+            query, connection, params=params, parse_dates=["day"]
+        )
 
+
+def build_sales_series(
+    database_path: str | Path,
+    states: tuple[str, ...] = (),
+    categories: tuple[str, ...] = (),
+) -> dict:
+    """Daily GMV by purchase date for one dashboard scope, trimmed for gaps.
+
+    Value is the item price of every order, all statuses. Orders that have no
+    item rows at all (canceled and unavailable orders, mostly) would otherwise
+    count as zero, so their payment value is scaled down to item-price level by
+    the measured ratio for their payment size bucket; a category filter drops
+    that imputation because those orders have no category.
+
+    Without filters the whole extract is used and the incomplete leading and
+    trailing runs are trimmed. With filters the series is reindexed on that same
+    canonical window: the cut belongs to the extract, not to the selection, and
+    a filtered day without sales is a real zero rather than a gap.
+    """
+    states = tuple(states)
+    categories = tuple(categories)
+    filters = {"states": list(states), "categories": list(categories)}
+    frame = _daily_totals(database_path, states, categories)
     notes: list[str] = []
+
     if frame.empty:
         return {
             "dates": [],
             "values": [],
+            "orders": [],
             "kept_start": None,
             "kept_end": None,
             "data_end": None,
-            "notes": ["no purchase records"],
+            "filters": filters,
+            "notes": ["no purchase records for this scope"],
         }
 
     frame = frame.set_index("day")
@@ -154,6 +264,30 @@ def build_sales_series(database_path: str | Path) -> dict:
     if frame.index[-1] > pd.Timestamp(EXTRACT_END):
         raise ValueError(f"purchase records past EXTRACT_END: {frame.index[-1].date()}")
     daily = frame["item_value"].fillna(0.0) + frame["imputed_value"].fillna(0.0)
+    daily_orders = frame["orders"].fillna(0).astype(int)
+
+    if states or categories:
+        canonical = _cached_sales_series(
+            str(database_path), os.path.getmtime(database_path), (), ()
+        )
+        index = pd.date_range(canonical["kept_start"], canonical["data_end"], freq="D")
+        series = daily.reindex(index, fill_value=0.0)
+        orders = daily_orders.reindex(series.index, fill_value=0).astype(int)
+        notes.append(
+            "GMV by purchase date: item price for the selected states and "
+            "categories, all order statuses; payment-only orders are excluded "
+            "when a category filter is active."
+        )
+        return {
+            "dates": [stamp.date() for stamp in series.index],
+            "values": series.to_numpy(dtype=float).tolist(),
+            "orders": orders.to_numpy(dtype=int).tolist(),
+            "kept_start": series.index[0].date(),
+            "kept_end": series.index[-1].date(),
+            "data_end": series.index[-1].date(),
+            "filters": filters,
+            "notes": notes,
+        }
 
     # Fill the missing calendar days with zero, up to the last real day.
     series = daily.reindex(
@@ -192,12 +326,15 @@ def build_sales_series(database_path: str | Path) -> dict:
         "item rows are imputed at payment x size-bucket ratio."
     )
 
+    orders = daily_orders.reindex(series.index, fill_value=0).astype(int)
     return {
         "dates": [stamp.date() for stamp in series.index],
         "values": series.to_numpy(dtype=float).tolist(),
+        "orders": orders.to_numpy(dtype=int).tolist(),
         "kept_start": series.index[0].date() if len(series) else None,
         "kept_end": series.index[-1].date() if len(series) else None,
         "data_end": series.index[-1].date() if len(series) else None,
+        "filters": filters,
         "notes": notes,
     }
 
@@ -207,33 +344,12 @@ def build_sales_series(database_path: str | Path) -> dict:
 # --------------------------------------------------------------------------------------
 
 
-def _status_filter(states: list[str], categories: list[str]) -> tuple[str, list]:
-    """Extra SQL for the dashboard filters, mirroring the delivered view."""
-    clauses: list[str] = []
-    params: list = []
-    if states:
-        marks = ", ".join("?" * len(states))
-        clauses.append(f"c.customer_state IN ({marks})")
-        params.extend(states)
-    if categories:
-        marks = ", ".join("?" * len(categories))
-        clauses.append(
-            "o.order_id IN ("
-            "SELECT oi.order_id FROM Raw_order_item oi "
-            "JOIN Raw_products p ON p.product_id = oi.product_id "
-            "LEFT JOIN Raw_product_category pc "
-            "ON pc.product_category_name = p.product_category_name "
-            "WHERE COALESCE(NULLIF(TRIM(CASE "
-            "WHEN p.product_category_name = "
-            "'portateis_cozinha_e_preparadores_de_alimentos' "
-            "THEN 'portable kitchen appliances and food processors' "
-            "WHEN p.product_category_name = 'pc_gamer' THEN 'gaming PC' "
-            "ELSE pc.product_category_name_english END), ''), 'others') "
-            f"IN ({marks}))"
-        )
-        params.extend(categories)
-    where = "".join(f" AND {clause}" for clause in clauses)
-    return where, params
+def _state_clause(states: tuple[str, ...]) -> tuple[str, list]:
+    """`AND c.customer_state IN (...)` for the status query, or nothing."""
+    if not states:
+        return "", []
+    marks = ", ".join("?" * len(states))
+    return f" AND c.customer_state IN ({marks})", list(states)
 
 
 def status_layers(
@@ -246,17 +362,30 @@ def status_layers(
     """Daily order value per status layer, on the same range and filters.
 
     Value is the sum of item prices, the same basis as the revenue series.
-    Orders without item rows fall back to their payment value, otherwise the
-    unavailable and part of the canceled layers would be flat zero.
+    Without a category filter, orders without item rows fall back to their
+    payment value; otherwise the unavailable and part of the canceled layers
+    would be flat zero. With a category filter the join is item-level, so the
+    stack sums to the same basis as the filtered GMV line.
     """
-    where, extra = _status_filter(states, categories)
-    window_start = end - timedelta(days=PROCESSING_WINDOW - 1)
-    query = f"""
-        WITH items AS (
+    state_clause, state_params = _state_clause(tuple(states))
+    if categories:
+        items_sql = _category_items_sql(tuple(categories))
+        item_join = "JOIN"
+        value_sql = "SUM(i.item_value)"
+        category_params = list(categories)
+    else:
+        items_sql = """
             SELECT order_id, SUM(CAST(price AS REAL)) AS item_value
             FROM Raw_order_item
             GROUP BY order_id
-        ),
+        """
+        item_join = "LEFT JOIN"
+        value_sql = "SUM(COALESCE(i.item_value, p.paid, 0))"
+        category_params = []
+
+    window_start = end - timedelta(days=PROCESSING_WINDOW - 1)
+    query = f"""
+        WITH items AS ({items_sql}),
         pay AS (
             SELECT order_id, SUM(CAST(payment_value AS REAL)) AS paid
             FROM Raw_payments
@@ -272,22 +401,23 @@ def status_layers(
                 ELSE 'Unsolved'
             END AS layer,
             COUNT(*) AS orders,
-            SUM(COALESCE(i.item_value, p.paid, 0)) AS value
+            {value_sql} AS value
         FROM Raw_orders o
         JOIN Raw_customer c ON c.customer_id = o.customer_id
-        LEFT JOIN items i ON i.order_id = o.order_id
+        {item_join} items i ON i.order_id = o.order_id
         LEFT JOIN pay p ON p.order_id = o.order_id
         WHERE o.order_purchase_timestamp >= ?
-          AND o.order_purchase_timestamp < ?{where}
+          AND o.order_purchase_timestamp < ?{state_clause}
         GROUP BY 1, 2
     """
-    # Timestamps are text, so the bounds compare as strings. The CASE runs
-    # before the WHERE clause, so its placeholder binds first.
+    # Timestamps are text, so the bounds compare as strings. Parameter order is
+    # textual: the items CTE, then the CASE, then the WHERE clause.
     params = [
+        *category_params,
         str(window_start),
         f"{start} 00:00:00",
         f"{end + timedelta(days=1)} 00:00:00",
-        *extra,
+        *state_params,
     ]
     with sqlite3.connect(database_path) as connection:
         frame = pd.read_sql_query(query, connection, params=params)
@@ -328,10 +458,15 @@ def _cached_status_layers(
     return status_layers(path, start, end, list(states), list(categories))
 
 
-@lru_cache(maxsize=4)
-def _cached_sales_series(path: str, modified: float) -> dict:
-    """Cache by file mtime; the GMV series does not depend on any widget."""
-    return build_sales_series(path)
+@lru_cache(maxsize=8)
+def _cached_sales_series(
+    path: str,
+    modified: float,
+    states: tuple[str, ...],
+    categories: tuple[str, ...],
+) -> dict:
+    """Cache by file mtime and scope; filtered series are reused on reruns."""
+    return build_sales_series(path, states, categories)
 
 
 # --------------------------------------------------------------------------------------
@@ -650,6 +785,10 @@ def annual_holdout_scores(history: pd.Series) -> dict[str, float]:
     ]
     if len(train) < MIN_TRAIN_DAYS or len(test) < MIN_FOLD_DAYS:
         return {}
+    # A category or state with almost no sales in the holdout would produce a
+    # wild percentage, so treat the annual column as not applicable.
+    if int((test > 0).sum()) < ANNUAL_MIN_SELLING_DAYS:
+        return {}
     actual = test.to_numpy(dtype=float)
     scores: dict[str, float] = {}
     predictions: dict[str, np.ndarray] = {}
@@ -730,6 +869,11 @@ TIMESFM_LICENSE_NOTE = (
     "the weights are non-commercial/non-production. The ensemble remains the default."
 )
 
+TIMESFM_FILTERED_NOTE = (
+    "TimesFM rows are trained on total GMV and are hidden while region or "
+    "category filters are applied."
+)
+
 
 def load_timesfm_artifact(
     path: str,
@@ -780,16 +924,79 @@ def load_timesfm_artifact(
 # --------------------------------------------------------------------------------------
 
 
-def forecast_all(database_path: str | Path) -> dict:
-    """Build the GMV series, backtest the models and return ranked forecasts.
+def scope_summary(series: dict, window: int = SCOPE_WINDOW_DAYS) -> dict:
+    """Volume profile of one scope and whether it can carry a forecast.
 
-    The series is the whole extract by purchase date, independent of the filter
-    bar: the target is total GMV, so state and category filters do not apply.
-    The forecast starts the day after the last complete day and runs HORIZON
-    days, which covers calendar September.
+    Orders per day and the share of zero-order days over the backtest window
+    decide the tier. A handful of orders a day cannot support a daily model or
+    a stable WAPE, even when the history is long.
+    """
+    orders = np.asarray(series.get("orders") or [], dtype=float)
+    recent = orders[-window:] if len(orders) else np.array([], dtype=float)
+    orders_per_day = float(recent.mean()) if len(recent) else 0.0
+    zero_share = float((recent <= 0).mean()) if len(recent) else 1.0
+    if orders_per_day < SCOPE_THIN_ORDERS_PER_DAY or zero_share > SCOPE_THIN_ZERO_SHARE:
+        quality = "insufficient"
+    elif (
+        orders_per_day < SCOPE_SOLID_ORDERS_PER_DAY
+        or zero_share > SCOPE_SOLID_ZERO_SHARE
+    ):
+        quality = "thin"
+    else:
+        quality = "solid"
+    return {
+        "quality": quality,
+        "orders_per_day": orders_per_day,
+        "zero_share": zero_share,
+        "total_orders": int(orders.sum()),
+        "days": int(len(orders)),
+        "window": int(min(window, len(orders))),
+        "gmv_total": float(np.sum(series.get("values") or [])),
+    }
+
+
+def forecast_all(
+    database_path: str | Path,
+    states: tuple[str, ...] = (),
+    categories: tuple[str, ...] = (),
+) -> dict:
+    """Forecast one dashboard scope, cached by database mtime and filters.
+
+    The scope is the filter bar's states and categories. The date picker is not
+    part of it: the chart slider is the only time control, and every call
+    forecasts the full history plus the next HORIZON days.
     """
     path = str(database_path)
-    series = _cached_sales_series(path, os.path.getmtime(path))
+    return _cached_forecast_all(
+        path, round(os.path.getmtime(path), 3), tuple(states), tuple(categories)
+    )
+
+
+@lru_cache(maxsize=16)
+def _cached_forecast_all(
+    path: str,
+    modified: float,
+    states: tuple[str, ...],
+    categories: tuple[str, ...],
+) -> dict:
+    """One completed forecast per scope; the models refit on any filter change."""
+    return _forecast_scope(path, states, categories)
+
+
+def _forecast_scope(
+    path: str,
+    states: tuple[str, ...],
+    categories: tuple[str, ...],
+) -> dict:
+    """Build the GMV series, backtest the models and return ranked forecasts.
+
+    The forecast starts the day after the last complete day and runs HORIZON
+    days, which covers calendar September. A scope below the volume floor keeps
+    its history but gets no forecast, so the dashboard never ranks models on a
+    handful of orders.
+    """
+    modified = os.path.getmtime(path)
+    series = _cached_sales_series(path, modified, states, categories)
     notes = list(series["notes"])
     output = {
         "history": series,
@@ -799,6 +1006,10 @@ def forecast_all(database_path: str | Path) -> dict:
         "statuses": None,
         "winner": None,
         "default_model": None,
+        "scope": scope_summary(series),
+        "filters": {"states": list(states), "categories": list(categories)},
+        "ensemble_members": [],
+        "baseline_wape": None,
         "notes": notes,
     }
 
@@ -808,17 +1019,25 @@ def forecast_all(database_path: str | Path) -> dict:
         try:
             output["statuses"] = _cached_status_layers(
                 path,
-                os.path.getmtime(path),
+                modified,
                 series["kept_start"],
                 series["data_end"],
-                (),
-                (),
+                states,
+                categories,
             )
         except Exception as error:  # a filter or schema the raw tables cannot answer
             notes.append(f"order status layers unavailable: {type(error).__name__}: {error}")
 
     if not series["values"]:
         notes.append("no usable history after trimming")
+        return output
+
+    if output["scope"]["quality"] == "insufficient":
+        notes.append(
+            "not enough volume for a filtered forecast: "
+            f"{output['scope']['orders_per_day']:.1f} orders/day over the last "
+            f"{output['scope']['window']} days"
+        )
         return output
 
     history = pd.Series(
@@ -840,6 +1059,11 @@ def forecast_all(database_path: str | Path) -> dict:
 
     results, top_three = add_ensemble(results, split["folds"])
     results, annual_members = add_annual_ensemble(results, split["folds"])
+    # The dashboard only shows what composes the ensemble. The other models
+    # still compete, they just never reach the result.
+    output["ensemble_members"] = list(top_three)
+    seasonal = results.get("seasonal_naive")
+    output["baseline_wape"] = seasonal["wape"] if seasonal else None
     ranking = sorted(results, key=lambda name: results[name]["wape"])
     winner = ranking[0]
 
@@ -865,46 +1089,49 @@ def forecast_all(database_path: str | Path) -> dict:
         forecasts[name] = build_forecast_entry(point, future, predicted, actual)
 
     challenger_rows: list[dict] = []
-    artifact, reason = load_timesfm_artifact(path, series, history, split["horizon"])
-    if reason:
-        notes.append(f"TimesFM artifact ignored: {reason}; rerun python timesfm_forecast.py.")
-    elif artifact:
-        notes.append(TIMESFM_LICENSE_NOTE)
-        expected_dates = [stamp.date().isoformat() for stamp in future]
-        for name, item in artifact.get("variants", {}).items():
-            try:
-                fold_predictions = [
-                    np.asarray(point, dtype=float) for point in item["predictions"]
-                ]
-                values = np.asarray(item["forecast"]["values"], dtype=float)
-                valid = (
-                    len(fold_predictions) == len(split["folds"])
-                    and all(len(point) == split["horizon"] for point in fold_predictions)
-                    and item["forecast"]["dates"] == expected_dates
-                    and len(values) == len(future)
-                    and np.isfinite(values).all()
-                    and all(np.isfinite(point).all() for point in fold_predictions)
+    if states or categories:
+        notes.append(TIMESFM_FILTERED_NOTE)
+    else:
+        artifact, reason = load_timesfm_artifact(path, series, history, split["horizon"])
+        if reason:
+            notes.append(f"TimesFM artifact ignored: {reason}; rerun python timesfm_forecast.py.")
+        elif artifact:
+            notes.append(TIMESFM_LICENSE_NOTE)
+            expected_dates = [stamp.date().isoformat() for stamp in future]
+            for name, item in artifact.get("variants", {}).items():
+                try:
+                    fold_predictions = [
+                        np.asarray(point, dtype=float) for point in item["predictions"]
+                    ]
+                    values = np.asarray(item["forecast"]["values"], dtype=float)
+                    valid = (
+                        len(fold_predictions) == len(split["folds"])
+                        and all(len(point) == split["horizon"] for point in fold_predictions)
+                        and item["forecast"]["dates"] == expected_dates
+                        and len(values) == len(future)
+                        and np.isfinite(values).all()
+                        and all(np.isfinite(point).all() for point in fold_predictions)
+                    )
+                except (KeyError, TypeError, ValueError):
+                    valid = False
+                if not valid:
+                    notes.append(f"{name} skipped: artifact shape mismatch")
+                    continue
+                predicted = np.concatenate(fold_predictions)
+                forecasts[name] = build_forecast_entry(values, future, predicted, actual)
+                annual_scores[name] = item.get("annual_wape")
+                challenger_rows.append(
+                    {
+                        "model": name,
+                        "wape": wape(actual, predicted),
+                        "mae": mae(actual, predicted),
+                        "annual_wape": item.get("annual_wape"),
+                        "description": item.get("description")
+                        or MODEL_DESCRIPTIONS.get(name, ""),
+                        "bias": item.get("bias"),
+                        "challenger": True,
+                    }
                 )
-            except (KeyError, TypeError, ValueError):
-                valid = False
-            if not valid:
-                notes.append(f"{name} skipped: artifact shape mismatch")
-                continue
-            predicted = np.concatenate(fold_predictions)
-            forecasts[name] = build_forecast_entry(values, future, predicted, actual)
-            annual_scores[name] = item.get("annual_wape")
-            challenger_rows.append(
-                {
-                    "model": name,
-                    "wape": wape(actual, predicted),
-                    "mae": mae(actual, predicted),
-                    "annual_wape": item.get("annual_wape"),
-                    "description": item.get("description")
-                    or MODEL_DESCRIPTIONS.get(name, ""),
-                    "bias": item.get("bias"),
-                    "challenger": True,
-                }
-            )
 
     if not forecasts:
         notes.append("every model failed on the full history; no forecast")
@@ -912,6 +1139,8 @@ def forecast_all(database_path: str | Path) -> dict:
 
     if default_model not in forecasts:
         default_model = winner if winner in forecasts else next(iter(forecasts))
+    # The dashboard opens on the ensemble, the method the product uses.
+    default_model = "ensemble" if "ensemble" in forecasts else default_model
 
     scores = []
     for name in ranking:
@@ -928,6 +1157,12 @@ def forecast_all(database_path: str | Path) -> dict:
         )
     scores.extend(challenger_rows)
     scores.sort(key=lambda row: row["wape"])
+    kept = set(output["ensemble_members"]) | {"ensemble"}
+    scores = [
+        row
+        for row in scores
+        if row["model"] in kept or row["model"].startswith("timesfm")
+    ]
 
     notes.append(
         f"trained on {series['kept_start']} to {series['kept_end']} "

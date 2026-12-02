@@ -174,6 +174,40 @@ def delta_chip(value: float | None) -> str:
     return f'<span class="chip {css}">{label}</span>'
 
 
+def star_rating(value: float | None) -> str:
+    """Gold star overlay at the nearest half, plus the exact average."""
+    if value is None or pd.isna(value):
+        return '<span class="seller-score">n/a</span>'
+    rounded = int(float(value) * 2 + 0.5) / 2
+    width = rounded / 5 * 100
+    return (
+        f'<span class="stars" role="img" aria-label="{float(value):.1f} out of 5">'
+        f'<span class="stars-fill" style="width:{width:.0f}%">★★★★★</span></span>'
+        f'<span class="seller-score">{float(value):.2f}</span>'
+    )
+
+
+def _seller_change_chip(
+    change: float | None, previous_revenue: float, has_comparison: bool
+) -> str:
+    """Chip for seller revenue change; new sellers and missing windows differ."""
+    if not has_comparison:
+        return '<span class="chip flat">n/a</span>'
+    if previous_revenue <= 0 or change is None or pd.isna(change):
+        return '<span class="chip up">new</span>'
+    return delta_chip(change)
+
+
+def _seller_late_share(value: float | None) -> str:
+    """Share of delivered orders after the promise; zero is green, late red."""
+    if value is None or pd.isna(value):
+        return '<b class="muted">n/a</b>'
+    percent = float(value) * 100
+    if percent <= 0:
+        return '<b class="good">0.0%</b>'
+    return f'<b class="bad">{percent:.1f}%</b>'
+
+
 def sparkline(values: pd.Series, gradient_id: str, color: str = ACCENT_SOFT) -> str:
     """Smooth inline SVG sparkline scaled to its own minimum and maximum."""
     points = [float(value) for value in values if pd.notna(value)]
@@ -244,6 +278,17 @@ CSS = """.stApp {
         border: 1px solid #E1D9FF; border-radius: 999px;
         background: #F5F1FF; white-space: nowrap;
     }
+
+    /* ---------- section heads ---------- */
+    .section-head { margin: 30px 0 14px; }
+    .section-eyebrow {
+        margin: 0; font-size: 10px; letter-spacing: 0.16em;
+        text-transform: uppercase; color: #5B3FD1; font-weight: 700;
+    }
+    .section-sub {
+        margin: 3px 0 0; font-size: 12px; color: #8A91AA;
+    }
+    .section-rule { margin-top: 10px; border-top: 1px solid #E6E9F4; }
 
     /* ---------- cards ---------- */
     .st-key-filter_bar, .st-key-panel_sales, .st-key-panel_products,
@@ -413,7 +458,7 @@ CSS = """.stApp {
     }
     .bar > span.neg { background: linear-gradient(90deg, #E11D48, #FB7185); }
     .empty { padding: 26px 4px; text-align: center; font-size: 12.5px; color: #8A91AA; }
-    .card-note { margin-top: 12px; font-size: 10.5px; color: #9AA2BD; line-height: 1.5; }
+    .card-note { margin-top: 12px; font-size: 11.5px; color: #6B7392; line-height: 1.5; }
 
     /* ---------- seller summary ---------- */
     .seller-summary {
@@ -432,10 +477,70 @@ CSS = """.stApp {
         display: block; margin-top: 5px; font-family: 'Plus Jakarta Sans', sans-serif;
         font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: #171C33;
     }
+    .seller-stat b.good { color: #0E9F6E; }
+    .seller-stat b.bad { color: #D6455D; }
     .seller-stat small { display: block; margin-top: 3px; font-size: 10.5px; color: #8A91AA; }
     .seller-scope {
         margin: 0 0 8px; font-size: 10.5px; letter-spacing: 0.12em;
         text-transform: uppercase; color: #9AA2BD;
+    }
+    /* ---------- seller table ---------- */
+    .seller-table { display: flex; flex-direction: column; margin-top: 6px; }
+    .seller-head, .seller-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.4fr) 0.85fr 0.55fr 1.0fr 0.75fr 0.9fr;
+        gap: 10px; align-items: center;
+    }
+    .seller-head {
+        padding: 2px 0 6px; border-bottom: 1px solid #EEF0F7;
+        font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+        color: #9AA2BD;
+    }
+    .seller-head span:not(:first-child) { text-align: right; }
+    .seller-head span:nth-child(2) { text-align: left; }
+    .seller-row { padding: 9px 0; border-bottom: 1px solid #F1F3F8; }
+    .seller-row:last-child { border-bottom: none; }
+    .seller-name {
+        font-size: 12px; font-weight: 600; color: #232A45;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .seller-category {
+        font-size: 11.5px; color: #4E566F;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .seller-revenue {
+        font-size: 11.5px; font-weight: 600; color: #171C33; text-align: right;
+        white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .seller-share {
+        font-size: 11.5px; color: #4E566F; text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .seller-rating {
+        display: flex; align-items: center; justify-content: flex-end;
+        gap: 6px; white-space: nowrap;
+    }
+    .seller-change { text-align: right; }
+    .seller-change .chip { white-space: nowrap; }
+    .seller-delay { text-align: right; white-space: nowrap; }
+    .seller-delay b {
+        font-size: 11.5px; font-weight: 600; color: #4E566F;
+        font-variant-numeric: tabular-nums;
+    }
+    .seller-delay b.good { color: #0E9F6E; }
+    .seller-delay b.bad { color: #D6455D; }
+    .seller-delay b.muted { color: #8A91AA; font-weight: 500; }
+    .stars {
+        position: relative; display: inline-block; font-size: 12px;
+        line-height: 1; color: #DBDEEA;
+    }
+    .stars::before { content: "★★★★★"; }
+    .stars-fill {
+        position: absolute; left: 0; top: 0; overflow: hidden;
+        white-space: nowrap; color: #E9A23B;
+    }
+    .seller-score {
+        font-size: 10.5px; color: #8A91AA; font-variant-numeric: tabular-nums;
     }
     @media (max-width: 900px) {
         .seller-summary { grid-template-columns: 1fr; }
@@ -467,18 +572,6 @@ def render_page_header(minimum_date: date, maximum_date: date) -> None:
     )
 
 
-def render_data_notes(coverage: dict) -> None:
-    st.caption(
-        f"Delivered orders · {pretty_date(coverage['minimum_date'])} – {pretty_date(coverage['maximum_date'])} · "
-        f"{coverage['total_orders']:,} orders · {coverage['line_items']:,} line items"
-    )
-    st.caption(
-        "Revenue is item price in Brazilian reais and excludes freight. Orders, customers and the map use the "
-        "sales window only. Category filters limit every card to the selected categories. Growth compares the "
-        "sales window against the comparison window you pick."
-    )
-
-
 def render_panel_header(
     title: str, subtitle: str, pill: str, compact: bool = False
 ) -> None:
@@ -492,6 +585,19 @@ def render_panel_header(
             <p class="panel-sub">{subtitle}</p>
           </div>
           {pill_html}
+        </div>
+        """
+    )
+
+
+def render_section_header(title: str, subtitle: str) -> None:
+    """Eyebrow, subtitle and rule that split the dashboard into sections."""
+    st.html(
+        f"""
+        <div class="section-head">
+          <p class="section-eyebrow">{title}</p>
+          <p class="section-sub">{subtitle}</p>
+          <div class="section-rule"></div>
         </div>
         """
     )
@@ -661,10 +767,6 @@ def render_sales_panel(bundle: dict) -> None:
             height=340,
             alt=f"Average daily revenue by {granularity} for the current and comparison periods from {sales_label}",
         )
-        render_card_note(
-            "Average daily revenue in R$, excluding freight. Bucket labels show the exact days covered, "
-            "so partial edge buckets are never plotted as full-period totals. The comparison line is aligned by day index."
-        )
 
 
 def render_product_table(products: pd.DataFrame) -> None:
@@ -707,14 +809,6 @@ def render_product_table(products: pd.DataFrame) -> None:
         '<div class="product-head"><span>Product</span><span>Sales</span><span>PoP %</span><span>Rating</span></div>'
         + "".join(rows)
         + "</div>"
-    )
-
-
-def render_product_note(min_volume: int) -> None:
-    render_card_note(
-        f"Revenue excludes freight. Ratings are mean review scores across orders. "
-        f"Increase and decrease modes use revenue and require at least {min_volume} orders; "
-        "'new' means no sales in the comparison period."
     )
 
 
@@ -777,22 +871,6 @@ def render_location_table(locations: pd.DataFrame, view: str) -> None:
     render_ranking_table(locations, "Location", label_fn)
 
 
-def render_category_note(min_volume: int) -> None:
-    render_card_note(
-        f"Current revenue excludes freight. Bars scale to the ranked metric. "
-        f"Increase and decrease modes require at least {min_volume} orders; "
-        "'new' means no comparison sales."
-    )
-
-
-def render_location_note(min_volume: int) -> None:
-    render_card_note(
-        f"Customer city or state, not seller location. Bars scale to the ranked metric. "
-        f"Increase and decrease modes require at least {min_volume} orders; "
-        "'new' means no comparison sales."
-    )
-
-
 # --------------------------------------------------------------------------------------
 # Brazil map
 # --------------------------------------------------------------------------------------
@@ -807,8 +885,6 @@ def render_map(
 ) -> None:
     """Bubble map: neutral sales bubbles or green/red change bubbles."""
     points = map_data["points"].copy()
-    fallback = int(map_data["fallback"])
-    capped = bool(map_data["capped"])
     selected = set(selected_states)
     has_selection = bool(selected)
 
@@ -899,7 +975,7 @@ def render_map(
         )
 
     figure.update_layout(
-        height=520,
+        height=470,
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
@@ -933,25 +1009,18 @@ def render_map(
 
     size_text = "sales" if map_mode == "Sales" else "absolute sales change"
     if location_view == "States":
-        note = (
-            f"Bubble size is {size_text}. State centroids come from the Olist "
-            "geolocation ZIP data. Selected states are highlighted; other states "
-            "stay drawn but dimmed. The view is locked to Brazil."
+        scope_text = (
+            "Only the filtered states are shown."
+            if has_selection
+            else "All states are shown; select a region to narrow the map."
         )
     else:
-        shown = len(points)
-        cap_text = (
-            "Top 50 cities by sales. "
-            if capped
-            else f"All {shown} cities shown. "
+        scope_text = (
+            "Only cities in the filtered states are shown."
+            if has_selection
+            else "All cities are shown; select a region to narrow the map."
         )
-        note = (
-            cap_text
-            + f"{fallback} of {shown} city bubbles used the state centroid fallback. "
-            + f"Bubble size is {size_text}. Selected states are highlighted; other "
-            "cities stay drawn but dimmed. The view is locked to Brazil."
-        )
-    render_card_note(note)
+    render_card_note(f"Bubble size is {size_text}. {scope_text}")
 
 
 # --------------------------------------------------------------------------------------
@@ -961,16 +1030,18 @@ def render_map(
 
 def render_seller_summary(overall: dict) -> None:
     rating = "n/a" if pd.isna(overall["avg_rating"]) else f"{overall['avg_rating']:.2f} / 5"
-    delivery = (
-        "n/a"
-        if pd.isna(overall["avg_delivery_days"])
-        else f"{overall['avg_delivery_days']:.1f} days"
-    )
-    delay = (
-        "n/a"
-        if pd.isna(overall["avg_delay_days"])
-        else f"{overall['avg_delay_days']:+.1f} days"
-    )
+    if pd.isna(overall.get("avg_delay_days")):
+        promise_class, promise = "", "n/a"
+    else:
+        days = round(-float(overall["avg_delay_days"]), 1)
+        promise_class = "good" if days >= 0 else "bad"
+        promise = f"{days:+.1f} days" if days != 0 else "0.0 days"
+    late_share = overall.get("late_share")
+    if late_share is None or pd.isna(late_share):
+        late_class, late = "", "n/a"
+    else:
+        late_class = "good" if late_share == 0 else "bad"
+        late = f"{late_share * 100:.1f}%"
     scope = (
         f"Window totals · {overall['rated_orders']:,} rated orders · "
         f"{overall['sellers']:,} sellers"
@@ -983,128 +1054,53 @@ def render_seller_summary(overall: dict) -> None:
             <span>Avg. rating</span><b>{rating}</b><small>one score per order</small>
           </div>
           <div class="seller-stat">
-            <span>Avg. delivery</span><b>{delivery}</b><small>purchase to delivery</small>
+            <span>Avg. vs promise</span><b class="{promise_class}">{promise}</b><small>positive means before the promise</small>
           </div>
           <div class="seller-stat">
-            <span>Avg. delay</span><b>{delay}</b><small>positive means late, negative means early</small>
+            <span>Late orders</span><b class="{late_class}">{late}</b><small>delivered after the promised date</small>
           </div>
         </div>
         """
     )
 
 
-def render_seller_table(sellers: pd.DataFrame) -> None:
+def render_seller_table(sellers: pd.DataFrame, has_comparison: bool) -> None:
     if sellers.empty:
         st.html('<div class="empty">No sellers in this selection.</div>')
         return
 
-    table = sellers.copy()
-    table["Seller"] = table["seller_id"].str[:10].str.upper() + "…"
-    table["Revenue"] = table["revenue"].map(money)
-    table["Share"] = table["share"].map(lambda value: f"{value:.2f}%")
-    display = table[
-        ["Seller", "Revenue", "Share", "avg_rating", "orders"]
-    ].rename(columns={"avg_rating": "Avg. rating", "orders": "Orders"})
-    st.dataframe(
-        display,
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Seller": st.column_config.TextColumn("Seller", width="medium"),
-            "Revenue": st.column_config.TextColumn("Revenue"),
-            "Share": st.column_config.TextColumn("Share of revenue"),
-            "Avg. rating": st.column_config.ProgressColumn(
-                "Avg. rating", min_value=0.0, max_value=5.0, format="%.2f"
-            ),
-            "Orders": st.column_config.NumberColumn("Orders", format="%d"),
-        },
-        alt="Sellers with revenue, share of revenue, average rating and orders",
+    rows = []
+    for seller in sellers.itertuples():
+        category = (
+            category_label(seller.product_category_english)
+            if isinstance(seller.product_category_english, str)
+            and seller.product_category_english
+            else "n/a"
+        )
+        rows.append(
+            f"""
+            <div class="seller-row">
+              <div class="seller-name">{html.escape(str(seller.seller_id)[:10].upper())}…</div>
+              <div class="seller-category">{html.escape(category)}</div>
+              <div class="seller-revenue">{money(seller.revenue)}</div>
+              <div class="seller-share">{seller.share:.2f}%</div>
+              <div class="seller-rating">{star_rating(seller.avg_rating)}</div>
+              <div class="seller-delay">{_seller_late_share(seller.late_share)}</div>
+              <div class="seller-change">{_seller_change_chip(seller.change, seller.previous_revenue, has_comparison)}</div>
+            </div>
+            """
+        )
+    st.html(
+        '<div class="seller-table">'
+        '<div class="seller-head"><span>Seller</span><span>Top category</span>'
+        "<span>Revenue</span><span>Share</span><span>Rating</span>"
+        "<span>% late</span><span>Change</span></div>" + "".join(rows) + "</div>"
     )
 
 
-def render_seller_note(min_volume: int) -> None:
+def render_seller_note() -> None:
     render_card_note(
-        "Fixed top 5. Share is seller revenue divided by total revenue in the "
-        f"current window. Rating modes require at least {min_volume} orders. "
-        "Seller IDs are shortened to 10 characters."
+        "Top category = the seller's highest-revenue category. "
+        "% late = deliveries after the promised date."
     )
 
-
-# --------------------------------------------------------------------------------------
-# Detail tables
-# --------------------------------------------------------------------------------------
-
-
-def render_details(bundle: dict) -> None:
-    st.markdown("**Monthly performance**")
-    monthly = bundle["monthly"].copy()
-    monthly["month"] = monthly["month"].dt.strftime("%b %Y")
-    monthly["gmv"] = monthly["gmv"].map(lambda value: money(value, 2))
-    monthly["aov"] = monthly["aov"].map(
-        lambda value: "—" if pd.isna(value) else money(value, 2)
-    )
-    st.dataframe(
-        monthly[["month", "gmv", "orders", "customers", "aov"]].rename(
-            columns={
-                "month": "Month",
-                "gmv": "GMV",
-                "orders": "Orders",
-                "customers": "Customers",
-                "aov": "AOV",
-            }
-        ),
-        hide_index=True,
-        width="stretch",
-        alt="Revenue, orders, customers and average order value by month",
-    )
-
-    st.markdown("**State summary**")
-    states = bundle["state_summary"].copy()
-    states["state name"] = states["state"].map(state_name)
-    states["Revenue"] = states["Revenue"].map(lambda value: money(value, 2))
-    states["aov"] = states["aov"].map(
-        lambda value: "—" if pd.isna(value) else money(value, 2)
-    )
-    st.dataframe(
-        states[["state", "state name", "Revenue", "Orders", "Customers", "aov"]].rename(
-            columns={
-                "state": "State",
-                "state name": "State name",
-                "aov": "AOV",
-            }
-        ),
-        hide_index=True,
-        width="stretch",
-        alt="Revenue, orders, customers and average order value by state",
-    )
-
-    st.markdown("**Comparison summary**")
-    comparison = bundle["comparison_table"].copy()
-    comparison["sales"] = [
-        money(value, 2)
-        if measure in ("Revenue", "Avg. order value")
-        else count(value)
-        for measure, value in zip(comparison["measure"], comparison["sales"])
-    ]
-    comparison["comparison"] = [
-        money(value, 2)
-        if measure in ("Revenue", "Avg. order value")
-        else count(value)
-        for measure, value in zip(comparison["measure"], comparison["comparison"])
-    ]
-    comparison["change"] = [
-        "—" if pd.isna(value) else f"{value:+.1f}%" for value in comparison["change"]
-    ]
-    st.dataframe(
-        comparison[["measure", "sales", "comparison", "change"]].rename(
-            columns={
-                "measure": "Measure",
-                "sales": "Sales period",
-                "comparison": "Comparison period",
-                "change": "Change",
-            }
-        ),
-        hide_index=True,
-        width="stretch",
-        alt="Sales period compared with the comparison period",
-    )

@@ -79,23 +79,28 @@ def _band_series(name: str, lower: list, upper: list, days: list, axis: list, co
     ]
 
 
-def _chart_option(result: dict, forecast: dict) -> dict:
-    """ECharts option: stacked order value by status, plus the forecast."""
+def _chart_option(result: dict, forecast: dict | None) -> dict:
+    """ECharts option: stacked order value by status, plus the forecast.
+
+    `forecast=None` draws the history alone, used when the scope has too little
+    volume for a forecast.
+    """
     history = result["history"]
     statuses = result.get("statuses")
 
     # One date axis: complete history, then the forecast.
     axis = list(history["dates"])
-    seen = set(axis)
-    for day in forecast["dates"]:
-        if day not in seen:
-            axis.append(day)
-            seen.add(day)
-    axis.sort()
+    if forecast is not None:
+        seen = set(axis)
+        for day in forecast["dates"]:
+            if day not in seen:
+                axis.append(day)
+                seen.add(day)
+        axis.sort()
     labels = [day.strftime("%d %b") for day in axis]
 
     series = []
-    if forecast["lower_80"] is not None:
+    if forecast is not None and forecast["lower_80"] is not None:
         series += _band_series(
             "80% band",
             forecast["lower_80"],
@@ -105,7 +110,7 @@ def _chart_option(result: dict, forecast: dict) -> dict:
             "rgba(91, 63, 209, 0.10)",
         )
 
-    start_index = axis.index(forecast["dates"][0])
+    start_index = axis.index(forecast["dates"][0]) if forecast is not None else None
     # Open on the last stretch of history plus the whole forecast; the slider
     # reaches the full history.
     total = len(axis)
@@ -132,26 +137,27 @@ def _chart_option(result: dict, forecast: dict) -> dict:
             }
             series.append(entry)
 
-    series.append(
-        {
-            "name": "Forecast",
-            "type": "line",
-            "data": _aligned(forecast["dates"], forecast["values"], axis),
-            "showSymbol": False,
-            "connectNulls": False,
-            "lineStyle": {"width": 1.8, "color": FORECAST, "type": "dashed"},
-            "itemStyle": {"color": FORECAST},
-            "areaStyle": {"color": "rgba(124, 92, 255, 0.10)"},
-            "z": 4,
-            "markLine": {
-                "silent": True,
-                "symbol": "none",
-                "label": {"show": False},
-                "lineStyle": {"color": "#94A3B8", "type": "dashed", "width": 1},
-                "data": [{"xAxis": start_index}],
-            },
-        }
-    )
+    if forecast is not None:
+        series.append(
+            {
+                "name": "Forecast",
+                "type": "line",
+                "data": _aligned(forecast["dates"], forecast["values"], axis),
+                "showSymbol": False,
+                "connectNulls": False,
+                "lineStyle": {"width": 1.8, "color": FORECAST, "type": "dashed"},
+                "itemStyle": {"color": FORECAST},
+                "areaStyle": {"color": "rgba(124, 92, 255, 0.10)"},
+                "z": 4,
+                "markLine": {
+                    "silent": True,
+                    "symbol": "none",
+                    "label": {"show": False},
+                    "lineStyle": {"color": "#94A3B8", "type": "dashed", "width": 1},
+                    "data": [{"xAxis": start_index}],
+                },
+            }
+        )
 
     return {
         "grid": {"left": 16, "right": 26, "top": 30, "bottom": 76, "containLabel": True},
@@ -186,7 +192,7 @@ def _chart_option(result: dict, forecast: dict) -> dict:
             },
         ],
         "legend": {
-            "data": [*LAYER_NAMES, "Forecast"],
+            "data": [*LAYER_NAMES, *(["Forecast"] if forecast is not None else [])],
             "type": "scroll",
             "bottom": 32,
             "left": "center",
@@ -221,14 +227,72 @@ def _chart_option(result: dict, forecast: dict) -> dict:
     }
 
 
-def _score_rows(result: dict) -> list[dict]:
+def _skill(value: float | None) -> str:
+    """Percentage WAPE improvement over seasonal_naive; n/a when undefined."""
+    if value is None or not math.isfinite(value):
+        return "n/a"
+    return f"{value * 100:+.1f}%"
+
+
+def _money(value: float) -> str:
+    if value >= 1_000_000:
+        return f"R$ {value / 1_000_000:.2f}M"
+    if value >= 1_000:
+        return f"R$ {value / 1_000:.1f}k"
+    return f"R$ {value:,.0f}"
+
+
+def _rate(value: float) -> str:
+    """Orders per day, keeping two decimals while the scope is very thin."""
+    return f"{value:.2f}" if value < 1 else f"{value:.1f}"
+
+
+def _scope_label(scope: dict) -> str:
+    """Short description of a filter selection, e.g. 'SP, RJ · 5 categories'."""
+    states = list(scope.get("states") or [])
+    categories = list(scope.get("categories") or [])
+    segment = scope.get("segment")
+    locations = ", ".join(states) if states else "all regions"
+    if segment:
+        products = (
+            f"{segment['metric']} {segment['low']:.2f}-{segment['high']:.2f} "
+            f"({segment['count']} categories)"
+        )
+    elif not categories:
+        products = "all categories"
+    elif len(categories) == 1:
+        products = categories[0].replace("_", " ").title()
+    else:
+        products = f"{len(categories)} categories"
+    return f"{locations} · {products}"
+
+
+def _score_rows(result: dict, models: list[str] | None = None) -> list[dict]:
+    """Rows for the details table; `models` selects and orders the rows."""
+    baseline = result.get("baseline_wape")
+    lookup = {row["model"]: row for row in result["scores"]}
+    selected = (
+        list(result["scores"])
+        if models is None
+        else [lookup[name] for name in models if name in lookup]
+    )
     rows = []
-    for rank, row in enumerate(result["scores"], start=1):
+    for row in selected:
+        skill = None
+        if (
+            baseline
+            and math.isfinite(baseline)
+            and baseline > 0
+            and math.isfinite(row["wape"])
+        ):
+            skill = 1.0 - row["wape"] / baseline
         rows.append(
             {
-                "Rank": rank,
-                "Model": row["model"],
+                "Model": "Ensemble (average)"
+                if row["model"] == "ensemble"
+                else row["model"],
                 "Recent WAPE": _percent(row["wape"]),
+                "vs seasonal naive": _skill(skill),
                 "Sep-Nov 2017 WAPE": _percent(row["annual_wape"]),
                 "MAE": f"R$ {row['mae']:,.2f}",
             }
@@ -236,36 +300,85 @@ def _score_rows(result: dict) -> list[dict]:
     return rows
 
 
-def _render_details(result: dict, selected_row: dict | None = None) -> None:
-    """Caveats, run notes and method descriptions, folded into one expander."""
-    statuses = result.get("statuses")
-    lines = [
-        "Target: gross merchandise value by purchase date, all order statuses, item-price basis. Orders with no item rows are imputed at payment x size-bucket ratio.",
-        "Backtest error is not a guarantee of future accuracy.",
-        "Olist has no return status. Canceled and unavailable are the lost orders; pending orders older than 30 days are counted as unsolved, not as still in transit.",
-    ]
-    if statuses:
-        lines.append(
-            "Order value is the sum of item prices. Orders with no item rows fall back "
-            "to their payment value, which includes freight."
+def _render_history_only(
+    result: dict,
+    scope: dict,
+    requested: dict,
+    fallback: bool,
+    on_fallback,
+) -> None:
+    """History chart plus the reason this scope has no forecast."""
+    if result["history"]["values"]:
+        st.echarts_chart(
+            _chart_option(result, None),
+            height=470,
+            alt=(
+                "Stacked daily order value by status for the selected scope, with "
+                "no forecast because the scope has too little volume"
+            ),
         )
-    lines.extend(result["notes"])
-    if selected_row is not None:
-        lines.append(
-            f"Selected method: {selected_row['model']}. {selected_row['description']}"
+    if fallback:
+        return
+    st.info(
+        "Not enough volume for a filtered forecast. This selection has "
+        f"{_rate(scope.get('orders_per_day', 0.0))} orders per day over the last "
+        f"{scope.get('window', 0)} days, and no sales on "
+        f"{_percent(scope.get('zero_share'))} of them "
+        f"({scope.get('total_orders', 0):,} orders in total)."
+    )
+    if on_fallback is not None:
+        st.button(
+            "Show the national forecast instead",
+            key="forecast_use_national",
+            on_click=on_fallback,
         )
-    st.markdown("\n".join(f"- {line}" for line in lines))
-    st.markdown("**How each method works**")
-    for row in result["scores"]:
-        st.markdown(f"- {row['model']}: {row['description']}")
 
 
-def render_forecast(result: dict) -> None:
-    """Draw the forecast result: title, method picker, scores, chart and notes."""
+def render_forecast(
+    result: dict,
+    requested: dict | None = None,
+    fallback: bool = False,
+    on_fallback=None,
+    on_clear_fallback=None,
+) -> None:
+    """Draw the forecast result: title, method picker, scores, chart and notes.
+
+    `requested` is the filter bar selection, `fallback` says the result shown is
+    the unfiltered one because that selection is too thin to forecast.
+    """
     history = result["history"]
     statuses = result.get("statuses")
+    scope = result.get("scope") or {}
+    requested = requested or {"states": [], "categories": []}
     default_forecast = result.get("forecast")
+
     st.subheader("Sales forecast")
+    if fallback:
+        st.warning(
+            "Showing all regions and categories. Your selection "
+            f"({_scope_label(requested)}) has too little data for a reliable forecast."
+        )
+        if on_clear_fallback is not None:
+            st.button(
+                "Back to my selection",
+                key="forecast_back_to_scope",
+                on_click=on_clear_fallback,
+            )
+
+    shown = {} if fallback else requested
+    st.caption(
+        f"Scope: {_scope_label(shown)} · "
+        f"{_rate(scope.get('orders_per_day', 0.0))} orders/day · "
+        f"{_money(scope.get('gmv_total', 0.0))} over {scope.get('days', 0)} days"
+    )
+    segment = requested.get("segment")
+    if segment and not fallback:
+        st.caption(
+            f"Categories: {segment['count']} in the {segment['metric'].lower()} "
+            f"percentile {segment['low']:.2f}-{segment['high']:.2f}, resolved on "
+            f"{segment['reference']} against the {segment['comparison'].lower()}."
+        )
+
     if default_forecast:
         st.caption(
             f"Actuals to {history['data_end']:%d %b %Y} · "
@@ -274,61 +387,55 @@ def render_forecast(result: dict) -> None:
             f"{default_forecast['dates'][-1]:%d %b %Y}"
         )
     else:
-        st.caption(f"Actuals to {history['data_end'] or 'n/a'}")
+        end = history["data_end"]
+        st.caption(f"Actuals to {end:%d %b %Y}" if end else "Actuals to n/a")
 
-    names = [row["model"] for row in result["scores"]]
-    default = result.get("default_model") or result.get("winner")
-    if default not in names:
-        default = names[0] if names else None
-    if names and st.session_state.get("forecast_model") not in names:
-        st.session_state["forecast_model"] = default
-    selected = (
-        st.selectbox(
-            "Forecast method",
-            options=names,
-            key="forecast_model",
-            help=(
-                "Recent WAPE is the error on the last complete days at the 41-day "
-                "horizon (21 Aug – 30 Sep). Sep-Nov 2017 WAPE is the only annual "
-                "holdout, so it is n/a for models that need a prior year."
-            ),
-        )
-        if names
+    ensemble_key = "ensemble" if "ensemble" in result["forecasts"] else None
+    timesfm_rows = [
+        row for row in result["scores"] if row["model"].startswith("timesfm")
+    ]
+    timesfm_key = (
+        min(timesfm_rows, key=lambda row: row["wape"])["model"]
+        if timesfm_rows
         else None
     )
+    method_keys = [key for key in (ensemble_key, timesfm_key) if key]
+    if not method_keys:
+        _render_history_only(result, scope, requested, fallback, on_fallback)
+        return
 
-    st.caption(
-        "Lower is better. **Recent WAPE** scores the last complete days at a "
-        "41-day horizon. **Sep-Nov 2017 WAPE** trains through Aug 2017 and tests "
-        "the one November in the data; a model can win one column and lose the other."
-    )
-    st.dataframe(
-        _score_rows(result),
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Rank": st.column_config.NumberColumn("Rank", format="%d", width="small"),
-            "Model": st.column_config.TextColumn("Model", width="medium"),
-            "Recent WAPE": st.column_config.TextColumn("Recent WAPE"),
-            "Sep-Nov 2017 WAPE": st.column_config.TextColumn("Sep-Nov 2017 WAPE"),
-            "MAE": st.column_config.TextColumn("MAE"),
-        },
-    )
-
-    selected_row = next((row for row in result["scores"] if row["model"] == selected), None)
-    if selected_row is not None:
+    if scope.get("quality") == "thin":
         st.caption(
-            f"Selected: **{selected_row['model']}** · recent WAPE "
-            f"{_percent(selected_row['wape'])} · Sep-Nov 2017 WAPE "
-            f"{_percent(selected_row['annual_wape'])} · MAE "
-            f"R$ {selected_row['mae']:,.2f}"
+            f"Low volume: about {_rate(scope['orders_per_day'])} orders per day. "
+            "Model differences are within noise; read the vs seasonal naive column."
         )
+
+    if st.session_state.get("forecast_model") not in method_keys:
+        st.session_state["forecast_model"] = method_keys[0]
+    selected = st.selectbox(
+        "Forecast method",
+        options=method_keys,
+        key="forecast_model",
+        format_func=lambda name: "Ensemble" if name == "ensemble" else "TimesFM 3",
+        help=(
+            "Ensemble averages the three models with the lowest recent WAPE on "
+            "this scope. TimesFM 3 is a zero-shot challenger trained on total GMV."
+        ),
+    )
+
+    if timesfm_key is None:
+        filters = result.get("filters") or {}
+        if filters.get("states") or filters.get("categories"):
+            st.caption(
+                "TimesFM 3 is shown only for all regions and categories; it is "
+                "trained on total GMV."
+            )
+        else:
+            st.caption("TimesFM 3 is not available for this run.")
 
     forecast = result["forecasts"].get(selected) or result["forecast"]
     if forecast is None:
-        st.warning("No forecast: not enough data for a backtest.")
-        with st.expander("Notes and method details"):
-            _render_details(result, selected_row)
+        _render_history_only(result, scope, requested, fallback, on_fallback)
         return
 
     if forecast.get("september_total") is not None:
@@ -361,5 +468,34 @@ def render_forecast(result: dict) -> None:
                 f"{lost / total:.1%} canceled or unavailable."
             )
 
-    with st.expander("Notes and method details"):
-        _render_details(result, selected_row)
+    with st.expander("Model details"):
+        if selected == "ensemble":
+            members = list(result.get("ensemble_members") or [])
+            st.caption(
+                "Equal-weight average of the three models with the lowest recent "
+                f"WAPE on this scope: {', '.join(members) if members else 'n/a'}."
+            )
+            rows = _score_rows(result, [*members, "ensemble"])
+        else:
+            st.caption(
+                f"Plotted: {selected}, the lowest recent WAPE of the four TimesFM 3 "
+                "variants. The weights are zero-shot and non-commercial."
+            )
+            rows = _score_rows(result, [row["model"] for row in timesfm_rows])
+        st.caption(
+            "Lower is better. **Recent WAPE** scores the last complete days at a "
+            "41-day horizon. **vs seasonal naive** is the error reduction against "
+            "repeating last week."
+        )
+        st.dataframe(
+            rows,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Model": st.column_config.TextColumn("Model", width="medium"),
+                "Recent WAPE": st.column_config.TextColumn("Recent WAPE"),
+                "vs seasonal naive": st.column_config.TextColumn("vs seasonal naive"),
+                "Sep-Nov 2017 WAPE": st.column_config.TextColumn("Sep-Nov 2017 WAPE"),
+                "MAE": st.column_config.TextColumn("MAE"),
+            },
+        )
