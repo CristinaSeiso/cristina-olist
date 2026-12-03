@@ -569,27 +569,66 @@ def _focus_column(
         )
     return (
         f'<div class="focus-col"><div class="focus-title">{title}</div>'
-        f'<div class="focus-head"><span>{entity}</span><span>Excluded GMV</span>'
+        f'<div class="focus-head"><span>{entity}</span><span>Excluded revenue</span>'
         "<span>Good-seller growth</span></div>"
         f"{body}</div>"
     )
 
 
+def _rank_focus(rows: list[dict], rank: str) -> list[dict]:
+    """Top five among the ten largest gaps, ranked by gap or by growth.
+
+    The ten-gap shortlist keeps tiny categories with huge percentages out of
+    the growth view; the gap is what makes a market worth recruiting into.
+    """
+    shortlist = sorted(rows, key=lambda row: row["gmv"], reverse=True)[:10]
+    if rank == "Biggest gap":
+        return shortlist[:5]
+    ordered = sorted(
+        shortlist,
+        key=lambda row: (
+            row["growth"] is None,
+            -(row["growth"] if row["growth"] is not None else 0.0),
+            -row["gmv"],
+        ),
+    )
+    return ordered[:5]
+
+
 def render_focus(scenario: dict | None) -> None:
-    """Where the excluded sellers' sales sit, with the good-seller growth."""
+    """Where to recruit sellers, ranked by growth or by the size of the gap."""
     if scenario is None:
         st.caption("Pick a seller rating in the forecast to see where to act.")
         return
+    rank = st.segmented_control(
+        "Rank by",
+        options=["Fastest growth", "Biggest gap"],
+        default="Fastest growth",
+        key="focus_rank",
+        label_visibility="collapsed",
+    ) or "Fastest growth"
     categories = _focus_column(
         "Categories",
         "Category",
-        scenario.get("categories") or [],
+        _rank_focus(
+            scenario.get("categories") or [],
+            rank,
+        ),
         lambda name: name.replace("_", " ").title(),
     )
     states = _focus_column(
-        "Regions", "Region", scenario.get("states") or [], lambda name: name
+        "Regions",
+        "Region",
+        _rank_focus(scenario.get("states") or [], rank),
+        lambda name: name,
     )
     st.html(f'<div class="focus-grid">{categories}{states}</div>')
     st.caption(
-        "Large gap plus growing good sellers means the gap is closeable there."
+        "Excluded revenue = actual sales of the removed sellers in these months. "
+        "Growth = the sellers who stay, against the comparison months."
+    )
+    st.caption(
+        "Among the ten largest gaps, recruit where the remaining sellers are "
+        "growing and the excluded left room. Fix quality where the hole is big "
+        "but the growth is weak."
     )

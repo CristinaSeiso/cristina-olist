@@ -11,6 +11,7 @@ import pytest
 
 import data
 import data_forecast
+import view_forecast
 
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / "Queries.sqlite"
@@ -130,3 +131,18 @@ def test_scenario_focus_returns_ranked_rows() -> None:
     assert focus["states"]
     assert focus["categories"][0]["gmv"] >= focus["categories"][-1]["gmv"]
     assert focus["states"][0]["gmv"] >= focus["states"][-1]["gmv"]
+
+
+def test_focus_ranking_stays_inside_the_largest_gaps() -> None:
+    rows = [
+        {"name": f"c{index}", "gmv": 100.0 - index, "growth": float(index)}
+        for index in range(10)
+    ]
+    rows.append({"name": "tiny", "gmv": 1.0, "growth": 10000.0})
+
+    growth = view_forecast._rank_focus(rows, "Fastest growth")
+    assert "tiny" not in [row["name"] for row in growth]
+    assert growth[0]["name"] == "c9"
+
+    gap = view_forecast._rank_focus(rows, "Biggest gap")
+    assert [row["name"] for row in gap][:2] == ["c0", "c1"]

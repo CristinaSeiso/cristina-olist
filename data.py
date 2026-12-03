@@ -1015,7 +1015,6 @@ def scenario_focus(
         excluded_sales.groupby("product_category_english")["price"]
         .sum()
         .sort_values(ascending=False)
-        .head(5)
     )
     category_perf = category_performance(allowed_sales, allowed_previous).set_index(
         "product_category_english"
@@ -1033,7 +1032,6 @@ def scenario_focus(
         excluded_sales.groupby("customer_state")["price"]
         .sum()
         .sort_values(ascending=False)
-        .head(5)
     )
     state_perf = location_performance(allowed_sales, allowed_previous, "States").set_index(
         "state"

@@ -115,6 +115,7 @@ for key, value in (
     ("seller_band", "all"),
     ("product_mode", data.RANKING_MODES[0]),
     ("forecast_seller_cut", 0),
+    ("focus_rank", "Fastest growth"),
 ):
     st.session_state.setdefault(key, value)
 
@@ -146,6 +147,7 @@ def reset_filters() -> None:
         percentile_range=data.PERCENTILE_DEFAULT_RANGE,
         forecast_seller_cut=0,
         seller_band="all",
+        focus_rank="Fastest growth",
     )
 
 
@@ -657,8 +659,7 @@ view_forecast.render_forecast(
 )
 
 view.render_section_header(
-    "Where to act",
-    f"Excluded seller revenue · {sales_start:%b %Y} – {sales_end:%b %Y}, "
-    "with good-seller growth",
+    "Where to find sellers",
+    f"Growing markets with room to grow · {sales_start:%b %Y} – {sales_end:%b %Y}",
 )
 view_forecast.render_focus(scenario)
