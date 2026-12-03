@@ -57,7 +57,7 @@ Runs about 11 minutes with the pauses. Five-minute cut at the end.
 >
 > That flat line is the interesting one. Sales tripled and the basket did not move. All the growth came from more orders, not bigger ones. For a marketplace at this stage that is healthy: new customers, not a price rise.
 >
-> Now the chart. Solid line is this year, dashed is last year. In January we were eight times last year. By July we are less than twice. The gap narrows because last year's base catches up, not because we sold less. But it tells you the easy growth is behind us, and 'how do we keep growing' is the real question."
+> Now the chart. Solid line is this year, dashed is last year. In January we were eight times last year. By July we are less than twice. Part of that is last year's base catching up. But look at the shape inside this year: it climbs to May, then dips in June and July. Sequentially, we are flat. The easy growth is behind us, and 'how do we keep growing' is the real question."
 
 **The repeat purchase point, 20 seconds:**
 
@@ -161,7 +161,7 @@ Runs about 11 minutes with the pauses. Five-minute cut at the end.
 
 > "If we drop the weak sellers, where do we find replacements? Two columns answer it: the revenue the excluded sellers were making, and how fast the good sellers in the same place are growing.
 >
-> Ranked by excluded revenue, the three biggest category holes are bed and bath, R$ 235k, computers, R$ 179k, and watches, office furniture and health and beauty at about R$ 95k each. By region: São Paulo R$ 572k, Minas R$ 177k, Rio R$ 169k.
+> Ranked by excluded revenue, the biggest category holes are bed and bath, R$ 235k, computers, R$ 179k, and watches, office furniture and health and beauty at about R$ 95k each. By region: São Paulo R$ 572k, Minas R$ 177k, Rio R$ 169k.
 >
 > Size alone is the wrong signal, so switch the ranking to growth. Among the ten biggest holes, good sellers grow fastest in baby, 313%, office furniture, 290%, and watches, 251%. By region: Espírito Santo 207%, São Paulo 186%, Minas 172%.
 >
@@ -169,7 +169,7 @@ Runs about 11 minutes with the pauses. Five-minute cut at the end.
 
 **Do:** switch to **Biggest gap** for one line, then back to **Fastest growth**.
 
-> "The rule fits in one sentence: big hole plus fast growth means recruit there; big hole plus slow growth means fix quality there first."
+> "The rule fits in one sentence: big hole plus fast growth means recruit there; big hole plus slow growth means fix quality there first. That is how the next listing effort earns the most."
 
 ---
 
