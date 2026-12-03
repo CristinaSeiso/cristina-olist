@@ -342,7 +342,9 @@ with st.container(key="filter_bar"):
                     ),
                 )
                 st.caption(
-                    "Resolved on the selected months; ranks across all regions."
+                    "Top 10% by sales = core assortment. Top 10% by growth = "
+                    "categories to prioritise. Ranked on the selected months; "
+                    "ranks across all regions."
                 )
                 if percentile_scope is None:
                     st.caption("Pick a complete sales period to rank categories.")
@@ -573,9 +575,15 @@ if st.session_state.get("forecast_scope") != forecast_scope:
     st.session_state["forecast_fallback"] = False
 st.session_state.setdefault("forecast_fallback", False)
 
+cut_options = [0] + [
+    stars for stars in range(1, 6) if seller_excluded[stars] > 0
+]
+if st.session_state.get("forecast_seller_cut", 0) not in cut_options:
+    st.session_state["forecast_seller_cut"] = 0
+
 cut = st.selectbox(
     "Seller rating scenario",
-    options=[0, 1, 2, 3, 4, 5],
+    options=cut_options,
     format_func=lambda stars: (
         f"All sellers · {market_sellers:,}"
         if stars == 0
@@ -587,6 +595,10 @@ cut = st.selectbox(
         "cut leave the forecast and the gap only; unrated sellers and the panels "
         "above stay."
     ),
+)
+st.caption(
+    "Scenario applies to the forecast, the gap and Where to find sellers only. "
+    "The panels above keep all sellers."
 )
 
 use_national = bool(st.session_state["forecast_fallback"])
