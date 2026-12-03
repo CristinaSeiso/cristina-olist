@@ -1,153 +1,149 @@
 # Presentation script: Olist seller quality dashboard
 
-Draft for review. The numbers use **January–July 2018**, compared with **June–December 2017**, from the current extract. Re-read them on the morning of the presentation if the data changes.
+This is a presentation of the **tool**, not an analysis of Olist. Each section answers "what does this part do, and how would I use it". Numbers are proof, not the point.
+
+The numbers use **January–July 2018** compared with **June–December 2017**. Re-read them on the morning of the presentation if the extract changes.
 
 ## Before you start
 
-- Open the dashboard on http://localhost:8502 and restart the 8501 server if you present from there.
-- Set: **From month Jan 2018**, **To month Jul 2018**, **Comparison Previous period**, all regions, all categories.
-- In the forecast, leave the scenario on **All sellers** for the first part, then switch to **4+ stars**.
-- In Where to find sellers, leave **Rank by Fastest growth**.
-- Keep this sheet and the numbers page next to you.
+- Open http://localhost:8502 and restart the 8501 server if you present from there.
+- Set **From month Jan 2018**, **To month Jul 2018**, **Comparison Previous period**, all regions, all categories, **All sellers**.
+- Do not combine the two use cases. Reset the filter you changed between them.
+- Keep the cheat sheet next to you.
 
 ---
 
-## 1. Opening: why this dashboard exists (2 minutes)
+## 1. Opening (45 seconds)
 
-> "Good morning. I work in media for the Amazon marketplace back home. Every day, clients come to us with the same focus: the media plan, the bids, the creatives. Very few ask how the retail side is doing. Is the seller shipping on time? What do the reviews say? Is the product itself any good? Those things are outside the media team's control, and they decide whether the media money works. A perfect ad to a seller who ships late and gets one-star reviews is money burned.
+> "I work in media for the Amazon marketplace back home. My daily question is which products and categories to push. The media plan gets the attention, but the result depends on the retail side: seller quality, shipping, reviews. A perfect ad to a bad seller is money burned.
 >
-> That is the gap I wanted to close. Olist is a Brazilian company that connects small sellers to big marketplaces like Amazon. It gets the seller listed, coordinates the shipping with partners, and makes the operation simple. Olist earns from the services that get a seller live and from the sales it enables. So strong sellers with good reviews mean more revenue and a better reputation to attract new sellers. Weak sellers do the opposite.
+> I am not saying this is the exact tool I use at work. I took the question I face every day and adapted it to Olist. Olist is a Brazilian company that connects small sellers to big marketplaces like Amazon. It gets them listed, coordinates the shipping with partners, and earns when sellers sell. Strong sellers mean more revenue and a better reputation. Weak sellers do the opposite.
 >
-> This dashboard answers three questions. Who are the strong sellers? What does the weak tail cost? And where should Olist find more strong sellers?"
+> This dashboard answers two questions: what should we push, and who can deliver it? Let me show you how it works."
 
 ---
 
-## 2. Set the market (1 minute)
+## 2. The tour (3 minutes)
 
-**Do:** point at the two month selectors, then the comparison.
+### One market
 
-> "Everything starts here. I take the first seven months of 2018, January to July, and compare them with the seven months before, June to December 2017. August is left out because it is incomplete.
->
-> I can narrow by region and by category. For now I keep all regions and all categories.
->
-> The rule for the whole page: the filters at the top define one market, and every section below uses it."
+**Do:** point at the filter bar, then change one region so the page updates.
 
----
+> "Everything starts here. Months, comparison, regions, categories. One rule: the filters define one market, and every panel follows. If I change a region, the KPIs, the tables, the map and the forecast update together. No copy-paste between tabs, no numbers from different windows."
 
-## 3. How is the business doing (1 minute)
+### How the business is doing
 
 **Do:** point at the KPI cards, then the line chart.
 
-> "In seven months we sold R$ 6.38 million, up 44% on the previous seven months. About 46,000 orders.
->
-> The solid line is this period, the dashed line is the comparison. The space between them is the growth. This is the health check, and the business is growing fast."
+> "KPIs and the trend. The solid line is the period, the dashed line is the comparison. The space between them is growth. Here it is R$ 6.38 million and plus 44%, but the point is that the same filter drives every number on the page."
 
----
-
-## 4. What sells and where (1 minute)
+### What and where
 
 **Do:** point at Categories, then Locations and the map.
 
-> "Categories on the left, products on the right, same seven months. Health and beauty, watches and gifts, bed and bath are the engines. The arrows are growth against the previous seven months.
->
-> Locations and the map answer where. São Paulo is the biggest market by far. The map shows only the states we filter, so the table and the map always agree."
+> "Categories, products, locations and the map. Each panel has a ranking mode: top sales, bottom, fastest increase, fastest decrease. The map follows the region filter. You can go from a category to a map in one click."
 
----
-
-## 5. Who delivers it (1 minute)
+### Who delivers
 
 **Do:** point at the three seller cards, then the colored strip.
 
-> "Now the sellers, because they carry the risk.
->
-> Average rating is 4.12 out of 5. Deliveries arrive about 12 days before the promised date on average, and 7.9% arrive after it. The promise is conservative.
->
-> The strip is the important part. It splits revenue by the seller's all-time rating. Sixty-nine percent of revenue comes from sellers rated 4.0 to 4.9. Twenty-one percent comes from 3.0 to 3.9. One percent from below 3. Nine percent from sellers with too few reviews to rate.
->
-> So one in five dollars comes from sellers below four stars. That is the risk we are going to price."
+> "Sellers. Average rating 4.12 out of 5, deliveries about 12 days before the promised date, 7.9% late. The strip splits revenue by the seller's rating. I can click a band and the table shows the sellers inside it. That is the supply side, inspectable without leaving the page."
+
+### What next and where to act
+
+**Do:** point at the forecast chart, then Where to find sellers.
+
+> "The forecast is always on. It trains on the full history, not just the months in the filter, so the outlook is stable. The chart shows the history and the September forecast with an 80% band. Below it, the focus list shows the excluded sellers' actual revenue and the growth of the sellers who stay. That is the action lens."
 
 ---
 
-## 6. What next: the 4+ scenario (2 minutes)
+## 3. How the forecast works (1.5 minutes)
 
-**Do:** scroll to the forecast. Leave the scenario on **All sellers** for the first line.
+**Do:** scroll to the forecast, leave the scenario on All sellers.
 
-> "The forecast is always on. It uses all of our history, not just the seven months, because more history makes a better forecast. It predicts September 2018.
->
-> With all sellers, September is R$ 1.09 million."
+> "I want to be transparent about the technical part, because a forecast is only useful if you trust it.
 
-**Do:** change the scenario to **4+ stars**. Pause on the gap card.
+> We have **593 complete days, about 20 months of history**. That is enough for weekly patterns and the overall trend, but it gives us only one Black Friday and one Christmas. A longer timeframe would make the annual seasonality and the forecast stronger. This is the best we can do with the data we have, and it is already good enough to compare scenarios.
 
-> "Now the what-if. Keep only sellers rated 4 or more, or sellers too new to rate. The forecast drops to R$ 882,000. The gap is R$ 206,000, or 18.9%. About 278 sellers are excluded in this market, around 13% of the sellers who sold in these months.
->
-> Two things to be precise about. Both forecasts are refitted, so the gap is a forecast difference, not an exact invoice. And sellers with fewer than ten reviews stay in, because we cannot judge them yet. That makes the gap conservative.
->
-> This is not a recommendation to fire anyone. It puts a number on the quality risk."
+> The method is a **backtest**, a dress rehearsal. We hide the last part of the history, train on what came before, and check how close the forecast gets. We did it on **three separate windows of 41 days**, the same horizon we use for September.
 
----
+> We tested **eleven different models**. Some are simple, like repeating last week or extending the trend. Some are statistical, like regression with calendar effects, exponential smoothing and SARIMA. We also tested **TimesFM 3**, a large model pre-trained on many time series.
 
-## 7. Where to find sellers (2 minutes)
+> The best single model was not the winner. The **ensemble** was. It is the equal-weight average of the three models with the smallest errors on the backtest. Averaging them cancels out their individual mistakes. It is not a fixed recipe: the three members can change with the scope, and you can see them under Model details.
 
-**Do:** scroll to **Where to find sellers**. Leave **Rank by Fastest growth**.
+> On the recent backtest the ensemble missed by about **21%**. The best single model was around 23%, and simply repeating last week was around 35%. So the ensemble cut the error by roughly **38% compared with repeating last week**. The annual holdout, the one November in the data, scored about 24%. Same order of accuracy.
 
-> "This is the answer to so what.
->
-> The left column shows categories, the right shows regions. Excluded revenue is what the removed sellers actually sold in these seven months. Growth is how the sellers who stay grew against the previous seven months.
->
-> I rank by growth, because we are looking for demand and for markets where good sellers are already winning. The excluded revenue tells us how much room there is.
->
-> Among the ten biggest category gaps, the fastest-growing are office furniture, up 143%; auto, up 102%; housewares, up 99%; baby, up 82%; and health and beauty, up 77%. Those are where to find more strong sellers.
->
-> Among the ten biggest regional gaps, the fastest are Paraná, up 72%; Espírito Santo, up 59%; São Paulo, up 57%; Santa Catarina, up 53%; and Distrito Federal, up 50%.
+> That is why the forecast is the default. It is the most accurate thing we could build with this history, and it shows its uncertainty with the 80% band."
 
-**Do:** switch **Rank by** to **Biggest gap**.
+**Do:** open Model details.
 
-> "If I rank by the size of the hole instead, bed and bath is the biggest category gap, R$ 235,000, but its good sellers grew only 18%. That is the slowest of the big markets, so it is a quality and retention problem, not a recruitment one. Computers and accessories is the opposite: R$ 179,000 of room and 48% growth. That is a recruitment target.
->
-> By region, São Paulo is both the biggest hole, R$ 572,000, and one of the fastest, up 57%. Rio is a big hole, R$ 169,000, but only 22% growth. That needs a different plan.
+> "If you want the receipt, this is it. The members, their error, and the ensemble's own error. Nothing is hidden."
 
-**Do:** switch back to **Fastest growth** for the close.
+**Do:** switch the scenario to 4+ stars, then back to All sellers.
 
-> "So the rule is simple. Big hole plus fast growth means recruit there. Big hole plus slow growth means fix quality there first."
+> "One technical note. When we filter or apply a seller scenario, TimesFM disappears. It is trained on total sales, so it cannot speak to a filtered scope. The ensemble can."
 
 ---
 
-## 8. Close (30 seconds)
+## 4. Use case 1: which categories to push (1 minute)
 
-> "The dashboard turns a sales report into a hiring plan. Keep the strong sellers, price the weak tail at R$ 206,000, and find the next strong sellers in the categories and regions that are already growing. For Olist, that is the difference between chasing media and building a marketplace people trust."
+This is the reporting use case. It matches the question from the opening.
+
+**Do:** keep **All sellers**. Open the category filter, choose **Percentile**, **Sales**, **0.90 to 1.00**.
+
+> "First, reporting. I want the outlook for the core. The top 10% of categories by sales is eight categories, 57% of the business. The September forecast for that core is R$ 586k. If we push anything, we defend and scale here."
+
+**Do:** switch the percentile to **Growth**, **0.80 to 1.00**.
+
+> "Now the watchlist. The fastest-growing 20% of categories is fourteen categories. They are only 6% of sales today, but they grew 437%. The forecast error is higher because the base is small. That is not the core. It is where the next core might come from.
+>
+> Two clicks, two different outlooks. Define a segment, get its forecast."
+
+**Do:** back to **All categories**, percentiles off.
+
+---
+
+## 5. Use case 2: who can deliver (1 minute)
+
+This is the action use case.
+
+**Do:** set the seller scenario to **4+ stars**. Wait for the gap card.
+
+> "Second, action. I want to know what the weak seller tail costs. The forecast drops from R$ 1.09 million to R$ 882k. The gap is R$ 206k, 19%, and 278 sellers are excluded in this market.
+>
+> Now I go to Where to find sellers. Ranked by growth, it points to São Paulo and computers first, because they are big holes with fast-growing good sellers. Ranked by gap, bed and bath and Rio appear as quality fixes. The tool does not tell me what to do. It gives me the two lenses to decide."
+
+**Do:** switch **Rank by** to Biggest gap, read one line, switch back to Fastest growth.
+
+---
+
+## 6. Close (20 seconds)
+
+> "Two questions, one screen. The category lens says where to push. The seller lens says who can deliver. The forecast says what happens next. That is the tool: a monthly report turned into a decision."
 
 ---
 
 # Cheat sheet
 
-**Three questions**
-1. Who are the strong sellers?
-2. What does the weak tail cost?
-3. Where do we find more strong sellers?
+**Three controls:** months and comparison, categories or percentile, seller scenario.
 
-**Four numbers**
-- **6.38M** sales in seven months
-- **+44%** growth
-- **1.09M** September forecast, all sellers
-- **206k / 19%** gap with 4+ or unrated
+**Three questions:** how is the market, who delivers it, what next.
 
-**Three names**
-- **SP** — biggest hole, R$ 572k, growing 57%
-- **Computers and accessories** — R$ 179k, growing 48%
-- **Bed and bath** — biggest category hole, R$ 235k, only 18% growth, fix it
+**Three numbers as proof:** R$ 6.38M and +44%, 57% of sales in the core, R$ 206k and 19% gap.
 
-**One sentence**
-> "The dashboard turns a sales report into a hiring plan: keep the strong sellers, price the weak tail, and find more strong sellers where the market is already growing."
+**Three technical anchors:** 593 days, 11 models, about 21% error, 38% better than repeating last week.
+
+**Three moves:** filter, rank, drill.
 
 ---
 
-# Q&A prep
+# Q&A
 
 **Why January–July?**
 It is the calendar year to date, seven complete months. August is incomplete.
 
-**Why +44%?**
-The comparison is the seven months before, June–December 2017. The business was ramping, and the current period still outgrew that base.
+**Why plus 44%?**
+The comparison is the seven months before, June–December 2017, and the current period still outgrew that base.
 
 **Why four stars and not three?**
 At three stars only five sellers and about 1% of revenue are excluded. At four stars it is 278 sellers and 19%. That is material.
@@ -162,20 +158,41 @@ It always trains on the full history. The months are the analysis window.
 It is the evidence, the full market. The scenario is the what-if. Keeping it stable lets the audience compare the two.
 
 **Is the gap the money we lose?**
-No. It is a forecast difference between two refitted models. The Where to find sellers column is their actual revenue.
-
-**Why is TimesFM missing?**
-It is trained on total sales, so it is hidden when we filter or apply a rating scenario. The ensemble is the forecast you see.
+No. It is a forecast difference between two refitted models. The Where to find sellers list is their actual revenue.
 
 **Why keep unrated sellers?**
-Because they are new. We cannot judge them yet, and excluding them would punish the sellers Olist needs to grow. The gap is therefore conservative.
+They are new. We cannot judge them yet, and excluding them would punish the sellers Olist needs to grow. The gap is conservative.
+
+**What is the method exactly?**
+An equal-weight ensemble of the three individual models with the lowest recent backtest error. The members are chosen per scope and shown under Model details.
+
+**Why an ensemble and not one model?**
+Because the models make different mistakes. Averaging the three best cancels some of them. On the backtest it beat every individual model, including the best single one.
+
+**What models did you test?**
+Eleven: last day, last week, trend, moving average, weekday average, regression with calendar effects, annual regression, seasonal profile, year over year, exponential smoothing, and SARIMA. Plus TimesFM 3 as a challenger.
+
+**What is the error number?**
+WAPE, the weighted average percentage error. Read it as the average miss per R$ 100 of sales. About 21% on the recent backtest.
+
+**Why would more data help?**
+More years mean more annual cycles. We have one Black Friday and one Christmas. A longer history would make the seasonal pattern and the forecast stronger.
+
+**What is the 80% band?**
+The range where 80% of the backtest errors fell. It shows uncertainty, not a guarantee.
+
+**What is the percentile for?**
+A shortcut for choosing categories. Top 10% by sales is the core assortment. Top 10% by growth is where the market is moving. It ranks on the selected months across all regions.
+
+**Why is TimesFM missing when I filter?**
+It is trained on total sales. A filtered scope is a different series, so it cannot speak to it. The ensemble can.
 
 ---
 
-# Notes for tomorrow
+# Notes for the day
 
-- The dashboard's **Where to find sellers** section has a **Rank by: Fastest growth / Biggest gap** control. Fastest growth is the recruitment view. Biggest gap is the quality view.
-- The growth view looks at the **ten largest gaps** so tiny categories with huge percentages do not take over the list.
+- The dashboard's **Where to find sellers** has a **Rank by: Fastest growth / Biggest gap** control. Fastest growth is the recruitment view. Biggest gap is the quality view.
+- The growth view looks at the **ten largest gaps**, so tiny categories with huge percentages do not take over the list.
 - The gap card is a **September forecast**. The Where to find sellers numbers are **actual Jan–Jul revenue**. Do not add them together.
-- If the audience asks about the excluded sellers, the band strip shows the full market before the cut. The seller table still shows all sellers on purpose.
-- If the numbers need to move, change the months in the filter bar and re-read the same three numbers: sales, gap, top growth names.
+- The **scenario label** under the seller cut says it applies to the forecast, the gap and Where to find sellers only.
+- If the numbers move, change the months and re-read the same anchors: sales and growth, core share, gap and percentage.
