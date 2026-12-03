@@ -46,7 +46,7 @@ Set the dashboard before you begin, so the first screen is already correct:
 >
 > I work in media: we decide what to push. But the sale is decided after the click, by the delivery, by the product, by the review. Olist earns commission and lives on its reputation, so a weak seller costs twice: the sale we lose, and the seller we fail to attract.
 >
-> One in five reais of revenue comes from a seller rated below four stars. That is the size of the risk.
+> 22% of revenue, about one in five reais, comes from a seller rated below four stars. That is the size of the risk.
 >
 > So the goal is simple. See what sells, where, and who can deliver it, in one place. Catch weak sellers before they cost the next sale. Look one month ahead, not one month back."
 
@@ -180,14 +180,14 @@ Set the dashboard before you begin, so the first screen is already correct:
 >
 > Three: AI speeds up the build, but judgment still decides. AI helped build, test and document this dashboard. Choosing the question, defining the metrics and deciding what to do with the answer stayed human. The best setup is a person directing an AI, not one replacing the other.
 >
-> The tool is the easy part. The question is the work."
+> That is what I learned."
 
 ---
 
 # Numbers to remember
 
 - **6.38M** in seven months, **+162%**, basket flat at 137
-- **1 in 5** reais comes from sellers below four stars
+- **22%** of revenue comes from sellers below four stars
 - **1.09M** September forecast, all sellers
 - **206k / 19%** gap with 4+, **278 sellers**
 - **São Paulo** and **computers**: recruit. **Bed and bath** and **Rio**: fix quality
