@@ -1048,6 +1048,51 @@ def scenario_focus(
     return {"categories": category_rows, "states": state_rows}
 
 
+def market_focus(
+    items: pd.DataFrame,
+    sales_start: date,
+    sales_end: date,
+    comparison_mode: str,
+    minimum_date: date,
+    maximum_date: date,
+    states: list[str],
+    categories: list[str],
+) -> dict:
+    """Market sales and growth by category and state, with no seller cut.
+
+    The Where to find sellers section shows this before a rating scenario is
+    chosen, so the table is never empty. Once a scenario is active the section
+    swaps to excluded revenue, which is the recruiting view.
+    """
+    sales, previous, _, _ = select_windows(
+        items,
+        sales_start,
+        sales_end,
+        comparison_mode,
+        minimum_date,
+        maximum_date,
+        states,
+        categories,
+    )
+    category_rows = [
+        {
+            "name": row.product_category_english,
+            "gmv": float(row.current_sales),
+            "growth": row.pop,
+        }
+        for row in category_performance(sales, previous).itertuples()
+    ]
+    state_rows = [
+        {
+            "name": row.state,
+            "gmv": float(row.current_sales),
+            "growth": row.pop,
+        }
+        for row in location_performance(sales, previous, "States").itertuples()
+    ]
+    return {"categories": category_rows, "states": state_rows}
+
+
 def seller_table(
     sellers: pd.DataFrame,
     mode: str = "Top by revenue",

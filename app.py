@@ -674,4 +674,16 @@ view.render_section_header(
     "Where to find sellers",
     f"Growing markets with room to grow · {sales_start:%b %Y} – {sales_end:%b %Y}",
 )
-view_forecast.render_focus(scenario)
+market_focus = None
+if scenario is None:
+    market_focus = data.market_focus(
+        items,
+        sales_start,
+        sales_end,
+        comparison_mode,
+        options["minimum_date"],
+        options["maximum_date"],
+        selected_states,
+        selected_categories,
+    )
+view_forecast.render_focus(scenario, market_focus)

@@ -7,9 +7,9 @@ Three slides, one live dashboard in the middle. About 10 minutes.
 | Step | What the room sees | Time |
 | --- | --- | --- |
 | 1 | Slide 1, title | 45 seconds |
-| 2 | Slide 2, the problem | 1.5 minutes |
+| 2 | Slide 2, why this exists | 1.5 minutes |
 | 3 | Live dashboard | 6 minutes |
-| 4 | Slide 3, lessons and next steps | 1.5 minutes |
+| 4 | Slide 3, what I learned | 1.5 minutes |
 
 ## Before you start
 
@@ -38,19 +38,17 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
-## Slide 2: the problem (1.5 minutes)
+## Slide 2: why this exists (1.5 minutes)
 
 **Stay on the slide.**
 
-> "Here is the problem in one sentence: the growth question is a quality question.
+> "A good ad cannot fix a bad seller.
 >
-> Ads decide who sees the offer. Sellers decide whether the offer is worth buying twice. Olist earns commission, so a weak seller is lost revenue and a damaged reputation.
+> I work in media: we decide what to push. But the sale is decided after the click, by the delivery, by the product, by the review. Olist earns commission and lives on its reputation, so a weak seller costs twice: the sale we lose, and the seller we fail to attract.
 >
-> So the decision needs three lenses. What sells, because demand moves between categories. Where it sells, because growth is not spread evenly across regions. And who delivers, because rating and delivery decide whether this month's growth survives the next review cycle.
+> One in five reais of revenue comes from a seller rated below four stars. That is the size of the risk.
 >
-> The size of the risk is one in five: one in five reais of revenue comes from a seller rated below four stars.
->
-> The dashboard puts those three lenses on one screen, behind one set of filters."
+> So the goal is simple. See what sells, where, and who can deliver it, in one place. Catch weak sellers before they cost the next sale. Look one month ahead, not one month back."
 
 ---
 
@@ -58,7 +56,7 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 **Turn to the dashboard.** Point at the filter bar.
 
-> "Let me show you. It is August 2018. I want two things: how the first seven months went, and what September looks like.
+> "Let me show you. The extract runs from September 2016 to August 2018. It is August 2018, so I want two things: how the first seven months went, and what September looks like.
 >
 > I set January to July, and for the comparison I choose year over year. Not the previous seven months, because those include Black Friday and December. Year over year keeps the same calendar window on both sides, so the comparison is fair.
 >
@@ -138,7 +136,7 @@ Set the dashboard before you begin, so the first screen is already correct:
 >
 > It missed by 21% of sales. The best single model missed by 23%, and simply repeating last week missed by 35%. That is a 38% improvement on the simplest baseline.
 >
-> Two limits. We have 593 complete days, about twenty months, which covers one Black Friday and one Christmas. More years would make it stronger. And TimesFM drops out when we filter, because it was trained on total sales."
+> Two limits. Twenty months of complete history covers one Black Friday and one Christmas. More years would make it stronger. And TimesFM drops out when we filter, because it was trained on total sales."
 
 **Switch to 3+ stars.**
 
@@ -152,11 +150,11 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
-## Dashboard, part 6: where to find better sellers (1 minute)
+## Dashboard, part 6: where to find better sellers (1.5 minutes)
 
-**Scroll to Where to find sellers. Leave Rank by Fastest growth.**
+**Scroll to Where to find sellers. Scenario is on 4+.**
 
-> "If we drop the weak sellers, where do we find replacements? Two columns: the revenue the excluded sellers were making, and how fast the good sellers in the same place are growing.
+> "If we drop the weak sellers, where do we find replacements? Two columns: the revenue the excluded sellers were making, and how fast the good sellers in the same place are growing. Before I picked 4+, this table showed the whole market. Now it shows the money at risk.
 >
 > By excluded revenue, the biggest category holes are bed and bath, R$ 235k, computers, R$ 179k, and watches, office furniture and health and beauty at about R$ 95k each. By region: São Paulo R$ 572k, Minas R$ 177k, Rio R$ 169k.
 >
@@ -170,15 +168,19 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
-## Slide 3: lessons and next steps (1.5 minutes)
+## Slide 3: what I learned (1.5 minutes)
 
 **Return to the slide.**
 
-> "Three lessons. Media performance is capped by retail execution: a perfect ad to a late seller is money burned. Follow the supply, not just the demand: budget belongs where good sellers are already growing. And quality thresholds are a budget decision: the risk sits in the mediocre middle, not the worst few.
+> "Three things I learned, and none of them is about the chart.
 >
-> At work, that becomes three actions. I add rating and late rate to the media plan, next to every category we push. I check the sellers before scaling a campaign, and shift budget if a category grows but its sellers underperform. And I run a one-month pilot: one client, one category, high-rated against low-rated sellers.
+> One: data comes first. Clean, complete and enough history is the base of every analysis. No model fixes a missing month. Twenty months was enough for weekly patterns, not for many annual cycles, and the forecast error shows it.
 >
-> The same question, adapted: what to push, and who can deliver it."
+> Two: a small, custom build is often faster. Focused on one company's questions, it can take less time than a typical BI rollout, stays fully customizable, and can replace the monthly report and the working deck at once.
+>
+> Three: AI speeds up the build, but judgment still decides. AI helped build, test and document this dashboard. Choosing the question, defining the metrics and deciding what to do with the answer stayed human. The best setup is a person directing an AI, not one replacing the other.
+>
+> The tool is the easy part. The question is the work."
 
 ---
 
@@ -192,6 +194,9 @@ Set the dashboard before you begin, so the first screen is already correct:
 - **21%** forecast error against **35%** for repeating last week
 
 # If you get a hard question
+
+**Why January to July?**
+The deck covers the full extract, September 2016 to August 2018. January to July is the year-to-date window for the demo, and August is incomplete.
 
 **Why not compare with the previous seven months?**
 It includes Black Friday and December, so the comparison would be seasonal, not fair.

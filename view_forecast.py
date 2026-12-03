@@ -550,12 +550,18 @@ def _focus_growth(value: float | None) -> str:
 
 
 def _focus_column(
-    title: str, entity: str, rows: list[dict], label
+    title: str,
+    entity: str,
+    rows: list[dict],
+    label,
+    value_label: str = "Excluded revenue",
+    growth_label: str = "Good-seller growth",
+    empty_text: str = "No excluded revenue in this scope.",
 ) -> str:
     if not rows:
         body = (
             '<div class="focus-row"><div class="focus-name">'
-            "No excluded revenue in this scope.</div></div>"
+            f"{empty_text}</div></div>"
         )
     else:
         body = "".join(
@@ -569,20 +575,21 @@ def _focus_column(
         )
     return (
         f'<div class="focus-col"><div class="focus-title">{title}</div>'
-        f'<div class="focus-head"><span>{entity}</span><span>Excluded revenue</span>'
-        "<span>Good-seller growth</span></div>"
+        f'<div class="focus-head"><span>{entity}</span><span>{value_label}</span>'
+        f"<span>{growth_label}</span></div>"
         f"{body}</div>"
     )
 
 
 def _rank_focus(rows: list[dict], rank: str) -> list[dict]:
-    """Top five among the ten largest gaps, ranked by gap or by growth.
+    """Top five among the ten largest rows, ranked by size or by growth.
 
-    The ten-gap shortlist keeps tiny categories with huge percentages out of
-    the growth view; the gap is what makes a market worth recruiting into.
+    The ten-row shortlist keeps tiny categories with huge percentages out of
+    the growth view. In the recruiting view the size is excluded revenue; in
+    the market view it is the category or state's own sales.
     """
     shortlist = sorted(rows, key=lambda row: row["gmv"], reverse=True)[:10]
-    if rank == "Biggest gap":
+    if rank != "Fastest growth":
         return shortlist[:5]
     ordered = sorted(
         shortlist,
@@ -595,40 +602,70 @@ def _rank_focus(rows: list[dict], rank: str) -> list[dict]:
     return ordered[:5]
 
 
-def render_focus(scenario: dict | None) -> None:
-    """Where to recruit sellers, ranked by growth or by the size of the gap."""
-    if scenario is None:
+def render_focus(scenario: dict | None, market: dict | None = None) -> None:
+    """Where to recruit sellers, ranked by growth or by the size of the gap.
+
+    Without a seller scenario the section shows the whole market's sales and
+    growth, so the table is useful before the audience picks a rating cut.
+    """
+    if scenario is None and market is None:
         st.caption("Pick a seller rating in the forecast to see where to act.")
         return
+    recruiting = scenario is not None
+    rows = scenario if recruiting else market
+    key = "focus_rank" if recruiting else "focus_rank_market"
+    options = (
+        ["Fastest growth", "Biggest gap"]
+        if recruiting
+        else ["Fastest growth", "Largest market"]
+    )
     rank = st.segmented_control(
         "Rank by",
-        options=["Fastest growth", "Biggest gap"],
+        options=options,
         default="Fastest growth",
-        key="focus_rank",
+        key=key,
         label_visibility="collapsed",
     ) or "Fastest growth"
     categories = _focus_column(
         "Categories",
         "Category",
-        _rank_focus(
-            scenario.get("categories") or [],
-            rank,
-        ),
+        _rank_focus(rows.get("categories") or [], rank),
         lambda name: name.replace("_", " ").title(),
+        value_label="Excluded revenue" if recruiting else "Market sales",
+        growth_label="Good-seller growth" if recruiting else "Market growth",
+        empty_text=(
+            "No excluded revenue in this scope."
+            if recruiting
+            else "No sales in this scope."
+        ),
     )
     states = _focus_column(
         "Regions",
         "Region",
-        _rank_focus(scenario.get("states") or [], rank),
+        _rank_focus(rows.get("states") or [], rank),
         lambda name: name,
+        value_label="Excluded revenue" if recruiting else "Market sales",
+        growth_label="Good-seller growth" if recruiting else "Market growth",
+        empty_text=(
+            "No excluded revenue in this scope."
+            if recruiting
+            else "No sales in this scope."
+        ),
     )
     st.html(f'<div class="focus-grid">{categories}{states}</div>')
-    st.caption(
-        "Excluded revenue = actual sales of the removed sellers in these months. "
-        "Growth = the sellers who stay, against the comparison months."
-    )
-    st.caption(
-        "Among the ten largest gaps, recruit where the remaining sellers are "
-        "growing and the excluded left room. Fix quality where the hole is big "
-        "but the growth is weak."
-    )
+    if recruiting:
+        st.caption(
+            "Excluded revenue = actual sales of the removed sellers in these months. "
+            "Growth = the sellers who stay, against the comparison months."
+        )
+        st.caption(
+            "Among the ten largest gaps, recruit where the remaining sellers are "
+            "growing and the excluded left room. Fix quality where the hole is big "
+            "but the growth is weak."
+        )
+    else:
+        st.caption(
+            "Market sales = all sellers in these months. Growth = the market "
+            "against the comparison months. Pick a seller rating above to add "
+            "the revenue at risk."
+        )

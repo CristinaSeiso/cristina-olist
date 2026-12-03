@@ -133,6 +133,32 @@ def test_scenario_focus_returns_ranked_rows() -> None:
     assert focus["states"][0]["gmv"] >= focus["states"][-1]["gmv"]
 
 
+def test_market_focus_covers_the_whole_market() -> None:
+    items = data.build(DATABASE)
+    minimum = items["purchase_date"].min().date()
+    maximum = items["purchase_date"].max().date()
+    start, end = date(2018, 1, 1), date(2018, 7, 31)
+    focus = data.market_focus(
+        items,
+        start,
+        end,
+        data.YEAR_OVER_YEAR,
+        minimum,
+        maximum,
+        [],
+        [],
+    )
+    sales, _, _, _ = data.select_windows(
+        items, start, end, data.YEAR_OVER_YEAR, minimum, maximum, [], []
+    )
+    total = data.summarize(sales)["gmv"]
+    assert focus["categories"]
+    assert focus["states"]
+    assert abs(sum(row["gmv"] for row in focus["categories"]) - total) < 1.0
+    assert abs(sum(row["gmv"] for row in focus["states"]) - total) < 1.0
+    assert any(row["growth"] is not None for row in focus["categories"])
+
+
 def test_focus_ranking_stays_inside_the_largest_gaps() -> None:
     rows = [
         {"name": f"c{index}", "gmv": 100.0 - index, "growth": float(index)}
