@@ -258,6 +258,44 @@ The table follows the band selector, not the scenario. The scenario only touches
 
 ---
 
+# Appendix: how the page is wired
+
+Read this once before you present, so you never say something the screen contradicts.
+
+## The one idea
+
+The filter bar defines one market. Every section describes that market. The seller rating scenario is the only lever that changes an answer, and it only changes the forecast, the gap and Where to find sellers.
+
+## What drives what
+
+| Section | What drives it | The question it answers |
+| --- | --- | --- |
+| Filter bar | Months, comparison, regions, categories | What market are we looking at? |
+| Performance | The market, current and comparison months | How is the business doing? |
+| Assortment | The market, by category and product | What sells? |
+| Geography | The market, by state or city | Where does it sell? |
+| Sellers | The market, with an all-time quality strip | Who delivers it, and how good are they? |
+| Forecast | The market's regions and categories, full history, seller scenario | What does the next month look like, and what does dropping low-rated sellers cost? |
+| Where to find sellers | The market, the excluded sellers, good-seller growth | Where should we recruit more strong sellers? |
+
+## Rules the audience may test
+
+1. **Months do not train the forecast.** The filter bar is the analysis window. The forecast always uses the full history and always starts after the data ends.
+2. **There are two ratings.** The seller table shows the rating for the selected months. The band strip and the scenario use the all-time rating with at least 10 rated orders. That is why they can disagree. Sellers under 10 reviews are unrated and stay in both scopes, so the cut is "4+ or unrated".
+3. **The gap is a forecast difference.** Both scopes are refitted, so the gap is a model difference, not the excluded sellers' revenue. Where to find sellers shows that historical revenue.
+4. **The percentile ranks across all regions.** Choosing a region narrows the data but does not change which categories the percentile names.
+5. **The band selector is a drill-down.** It filters the seller table to one rating band, up to ten sellers, with a colored dot per seller. The cards and the market stay overall.
+
+## Extra answers
+
+**Why only two comparison modes?**
+Months make the comparison natural: the same months before, or the same months last year. Custom dates add choices without adding insight.
+
+**Is a seller below 4 stars "bad"?**
+The cut is a scenario, not a verdict. The strip shows the distribution, and 3.0 to 3.9 is about one in five dollars of the business. The point is to price the risk, not to label sellers.
+
+---
+
 # Rehearsal notes
 
 - Pause after "the problem is not the worst sellers, it is the mediocre ones". That is the sentence people remember.
