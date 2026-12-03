@@ -3,3 +3,4 @@ __pycache__/
 .sql
 olist_geolocation_dataset.csv
 Queries.sqlite
+olist.sqlite

@@ -8,7 +8,10 @@ and formulas live in data.py; drawing lives in view.py.
 
 from __future__ import annotations
 
+import gzip
 import os
+import shutil
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -22,7 +25,32 @@ import view_forecast
 
 st.set_page_config(page_title="Olist sales dashboard", page_icon=":material/storefront:", layout="wide")
 
-DATABASE_PATH = Path(__file__).with_name("Queries.sqlite")
+
+def resolve_database(folder: Path) -> Path:
+    """Return the SQLite file the app should read.
+
+    Locally the full extract sits next to app.py as Queries.sqlite. The
+    deployment ships a modular copy as olist.sqlite.gz, so unpack it once into
+    the temp folder and reuse it on later reruns.
+    """
+    local = folder / "Queries.sqlite"
+    if local.exists():
+        return local
+
+    archive = folder / "olist.sqlite.gz"
+    if not archive.exists():
+        raise FileNotFoundError(
+            "Neither Queries.sqlite nor olist.sqlite.gz was found next to app.py."
+        )
+
+    cached = Path(tempfile.gettempdir()) / "olist-dashboard.sqlite"
+    if not cached.exists() or cached.stat().st_mtime < archive.stat().st_mtime:
+        with gzip.open(archive, "rb") as packed, cached.open("wb") as target:
+            shutil.copyfileobj(packed, target)
+    return cached
+
+
+DATABASE_PATH = resolve_database(Path(__file__).parent)
 GEOJSON_PATH = Path(__file__).with_name("brazil_states.geojson")
 
 

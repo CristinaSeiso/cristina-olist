@@ -105,6 +105,18 @@ def load(path: str | Path) -> pd.DataFrame:
         return pd.read_sql_query(query, connection)
 
 
+def _has_table(connection: sqlite3.Connection, name: str) -> bool:
+    """True when the database already carries a precomputed table.
+
+    The analysis extract has the raw geolocation rows; the deployment ships two
+    small centroid tables instead, so the same loader works for both.
+    """
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
 def load_state_centroids(path: str | Path) -> pd.DataFrame:
     """Read one representative coordinate per Brazilian state.
 
@@ -113,6 +125,11 @@ def load_state_centroids(path: str | Path) -> pd.DataFrame:
     """
     database = Path(path)
     with sqlite3.connect(database) as connection:
+        if _has_table(connection, "State_centroids"):
+            return pd.read_sql_query(
+                "SELECT customer_state, latitude, longitude FROM State_centroids",
+                connection,
+            )
         return pd.read_sql_query(
             """
             WITH zip_centers AS (
@@ -145,6 +162,11 @@ def load_city_centroids(path: str | Path) -> pd.DataFrame:
     """
     database = Path(path)
     with sqlite3.connect(database) as connection:
+        if _has_table(connection, "City_centroids"):
+            return pd.read_sql_query(
+                "SELECT city, state, latitude, longitude FROM City_centroids",
+                connection,
+            )
         return pd.read_sql_query(
             """
             SELECT
