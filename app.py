@@ -339,6 +339,9 @@ with st.container(key="filter_bar"):
                         "0.95–1.00 the top 5%."
                     ),
                 )
+                st.caption(
+                    "Resolved on the selected months; ranks across all regions."
+                )
                 if percentile_scope is None:
                     st.caption("Pick a complete sales period to rank categories.")
                 elif percentile_scope["chosen"] == 0:
@@ -499,6 +502,16 @@ with map_column:
 view.render_section_header(
     "Sellers", "Revenue, rating and delivery against the promise"
 )
+band_options = [
+    "all",
+    *[
+        row["label"]
+        for row in bundle["seller_bands"]["bands"]
+        if round(row["share"] * 100, 1) > 0
+    ],
+]
+if st.session_state.get("seller_band", "all") not in band_options:
+    st.session_state["seller_band"] = "all"
 with st.container(key="panel_sellers"):
     seller_header, seller_mode_column, band_column = st.columns(
         [2.4, 1.2, 1.2], vertical_alignment="center"
@@ -520,7 +533,7 @@ with st.container(key="panel_sellers"):
     with band_column:
         seller_band = st.selectbox(
             "Rating band",
-            options=["all", *data.BAND_LABELS],
+            options=band_options,
             format_func=lambda band: "All bands" if band == "all" else band,
             key="seller_band",
             label_visibility="collapsed",
@@ -539,12 +552,14 @@ with st.container(key="panel_sellers"):
     )
     view.render_seller_note()
 
-# One all-time quality frame feeds the scenario labels and the forecast cut.
+# One all-time quality frame feeds the scoped scenario labels and the cut.
 seller_quality = data.seller_band_frame(items)
-seller_total = len(seller_quality)
+market_seller_ids = set(bundle["sellers"]["seller_id"].dropna())
+market_sellers = len(market_seller_ids)
+market_quality = seller_quality[seller_quality["seller_id"].isin(market_seller_ids)]
 seller_excluded = {0: 0}
 for stars in range(1, 6):
-    _, excluded_for_label = data.seller_split_from_quality(seller_quality, stars)
+    _, excluded_for_label = data.seller_split_from_quality(market_quality, stars)
     seller_excluded[stars] = len(excluded_for_label)
 
 view.render_section_header("Forecast", "What does the next month look like?")
@@ -560,14 +575,15 @@ cut = st.selectbox(
     "Seller rating scenario",
     options=[0, 1, 2, 3, 4, 5],
     format_func=lambda stars: (
-        f"All sellers · {seller_total:,}"
+        f"All sellers · {market_sellers:,}"
         if stars == 0
         else f"{stars}+ stars · {seller_excluded[stars]:,} excluded"
     ),
     key="forecast_seller_cut",
     help=(
         "All-time seller rating with at least 10 rated orders. Sellers below the "
-        "cut leave the forecast and the gap only; the panels above keep every seller."
+        "cut leave the forecast and the gap only; unrated sellers and the panels "
+        "above stay."
     ),
 )
 
@@ -618,7 +634,7 @@ with st.spinner("Fitting forecast models…"):
         )
         scenario = {
             "cut": cut,
-            "excluded": len(excluded),
+            "excluded": seller_excluded[cut],
             "all_total": all_total,
             "scoped_total": scoped_total,
             "gap": gap,

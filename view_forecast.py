@@ -343,17 +343,19 @@ def _render_gap_card(scenario: dict, requested: dict) -> None:
     gap_text = "n/a" if gap is None else _money(gap)
     share_text = "" if share is None else f" · {share * 100:.1f}%"
     excluded = scenario.get("excluded")
-    excluded_text = f"{excluded:,} sellers excluded" if excluded else ""
+    excluded_text = (
+        f"{excluded:,} sellers excluded in this market" if excluded else ""
+    )
     st.html(
         f"""
         <div class="gap-card">
           <div class="gap-head">September 2018 forecast · {html.escape(_scope_label(requested))}</div>
           <div class="gap-row">
             <div><span>All sellers</span><b>{_money(all_total) if all_total is not None else "n/a"}</b></div>
-            <div><span>Rated {scenario["cut"]}+</span><b>{_money(scoped_total) if scoped_total is not None else "n/a"}</b></div>
+            <div><span>{scenario["cut"]}+ or unrated</span><b>{_money(scoped_total) if scoped_total is not None else "n/a"}</b></div>
             <div><span>Gap</span><b class="bad">{gap_text}{share_text}</b></div>
           </div>
-          <div class="gap-note">{excluded_text} · Both scopes are refitted, so the gap is a forecast difference. Where to act shows the excluded sellers' actual revenue.</div>
+          <div class="gap-note">{excluded_text} · Both scopes are refitted, so the gap is a forecast difference. Where to act shows the excluded sellers' actual revenue. Sellers with fewer than 10 reviews stay in.</div>
         </div>
         """
     )
