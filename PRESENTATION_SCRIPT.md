@@ -1,6 +1,6 @@
 # Presentation script: Olist dashboard
 
-Three slides, one live dashboard in the middle. About 10 minutes.
+Three slides, one live dashboard in the middle. About 11 minutes.
 
 ## Flow at a glance
 
@@ -8,7 +8,7 @@ Three slides, one live dashboard in the middle. About 10 minutes.
 | --- | --- | --- |
 | 1 | Slide 1, title | 45 seconds |
 | 2 | Slide 2, why this exists | 1.5 minutes |
-| 3 | Live dashboard | 6 minutes |
+| 3 | Live dashboard | 8 minutes |
 | 4 | Slide 3, what I learned | 1.5 minutes |
 
 ## Before you start
@@ -126,17 +126,21 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
-## Dashboard, part 5: what September looks like (1.5 minutes)
+## Dashboard, part 5: what September looks like (2 minutes)
 
 **Scroll to the forecast. Scenario on All sellers.**
 
 > "The forecast covers 21 August to 30 September, so September is the month in full.
 >
-> The method is an ensemble: ask several forecasters, then average the ones that have been most reliable. We tested eleven methods on the same history, including TimesFM 3, a large model trained on many time series. We judged them on a dress rehearsal: cut the history in three places, forecast the next 41 days, compare with what actually happened.
+> The method is an ensemble. The easiest way to picture it is three colleagues forecasting the same month. I tested eleven candidates, kept the three with the best track record, and averaged their answers.
 >
-> Three methods made the smallest errors: a seasonal profile that applies last year's monthly shape, an annual regression, and last year's weekday scaled by recent growth. The ensemble is their plain average. Each is wrong in a different direction, so the average lands closer.
+> The test is a backtest, a dress rehearsal. I cut the history in three places, hid what came after each cut, asked every model to forecast the next 41 days, and scored the miss against what actually happened. Forty-one days is the same horizon as September.
 >
-> It missed by 21% of sales. The best single model missed by 23%, and simply repeating last week missed by 35%. That is a 38% improvement on the simplest baseline.
+> The three that survived are different on purpose. The seasonal profile takes last year's shape, with its weekday rhythm and monthly lift, and rescales it to today's level. It said R$ 897k for September. The annual regression fits a trend with weekly and yearly cycles. It said R$ 1.21 million. The year-over-year model takes the same weekday last year and grows it by the recent yearly rate. It said R$ 1.16 million.
+>
+> One is low, two are high, and they disagree by more than R$ 300k. The ensemble is the plain average: R$ 1.09 million. No weights, no clever formula. When one runs hot and another runs cold, the average lands closer than any of them alone.
+>
+> On the backtest the average missed by 21% of sales, so about R$ 21 for every R$ 100. The best single model missed by 23%, and simply repeating last week missed by 35%. That is a 38% improvement on the simplest baseline.
 >
 > Two limits. Twenty months of complete history covers one Black Friday and one Christmas. More years would make it stronger. And TimesFM drops out when we filter, because it was trained on total sales."
 
@@ -170,6 +174,35 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
+## Reference: the ensemble, in plain English
+
+Read this once before you present. It is the part you built, and it is simpler than it sounds.
+
+**What it is.** A forecast that averages three simple models, chosen because they made the smallest errors on a hidden slice of history.
+
+**Step 1, the dress rehearsal.** The daily sales history is cut in three places. At each cut, every model sees only the days before it and forecasts the next 41 days. The forecasts are compared with what actually happened. The score is WAPE: total absolute error divided by total actual sales. A 21% score means about R$ 21 wrong per R$ 100 of sales.
+
+**Step 2, keep the best three.** For the full market the winners were:
+
+| Model | The idea | September | Backtest error |
+| --- | --- | --- | --- |
+| Seasonal profile | Last year's monthly shape, rescaled to the recent level | R$ 896,528 | 22.6% |
+| Annual regression | Trend plus weekly and yearly cycles | R$ 1,211,422 | 24.8% |
+| Year over year | Same weekday last year, grown by the recent yearly rate | R$ 1,158,041 | 25.8% |
+| **Ensemble** | Equal-weight average of the three | **R$ 1,088,663** | **21.4%** |
+
+**Step 3, average day by day.** For each of the 41 days, the ensemble takes the simple mean of the three daily predictions, then sums the September days. No weights are learned. With twenty months of history, learned weights would fit noise instead of signal.
+
+**Why it wins.** The three fail differently. One smooths last year's shape, one extrapolates the trend, one anchors to last year's actual weekdays. Their errors point in different directions, so the average cancels part of each.
+
+**Why the members can change.** The backtest reruns for each scope, so a region or category with different behaviour can pick a different top three. That is by design, and Model details shows the members for the scope on screen.
+
+**What it is not.** Not a neural network trained on features, and not a guarantee. It is three transparent baselines plus a robust combination.
+
+**Your one-line version:** "Three different forecasters, tested on hidden history, averaged with equal weights."
+
+---
+
 ## Slide 3: what I learned (1.5 minutes)
 
 **Return to the slide.**
@@ -196,6 +229,9 @@ Set the dashboard before you begin, so the first screen is already correct:
 - **21%** forecast error against **35%** for repeating last week
 
 # If you get a hard question
+
+**What is the ensemble exactly?**
+Three models with different logic, tested on hidden history, averaged with equal weights. The average is the forecast.
 
 **Why January to July?**
 The deck covers the full extract, September 2016 to August 2018. January to July is the year-to-date window for the demo, and August is incomplete.
