@@ -52,11 +52,13 @@ Set the dashboard before you begin, so the first screen is already correct:
 
 ---
 
-## Switch to the dashboard (30 seconds)
+## Switch to the dashboard (1 minute)
 
 **Turn to the dashboard.** Point at the filter bar.
 
-> "Let me show you. The extract runs from September 2016 to August 2018. It is August 2018, so I want two things: how the first seven months went, and what September looks like.
+> "Before I show you the page, imagine you sit on Olist's business development team. You earn commission on sales, so every seller you onboard has to earn back the effort of listing them. It is August 2018, and the board wants two things from you: how the year has gone so far, and what September will look like.
+>
+> That is the question I am answering here. The extract runs from September 2016 to August 2018, so I have the full history behind me.
 >
 > I set January to July, and for the comparison I choose year over year. Not the previous seven months, because those include Black Friday and December. Year over year keeps the same calendar window on both sides, so the comparison is fair.
 >
